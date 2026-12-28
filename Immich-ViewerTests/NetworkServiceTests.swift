@@ -3,6 +3,7 @@ import Foundation
 @testable import Immich_Viewer
 
 @Suite("NetworkService Tests")
+@MainActor
 struct NetworkServiceTests {
     
     @Test("NetworkService should initialize with empty credentials")
@@ -16,7 +17,7 @@ struct NetworkServiceTests {
     }
     
     @Test("NetworkService should clear credentials")
-    func testClearCredentials() async throws {
+    func testClearCredentials() {
         let userManager = UserManager(storage: MockUserStorage())
         let networkService = NetworkService(userManager: userManager)
         
@@ -26,14 +27,9 @@ struct NetworkServiceTests {
         
         networkService.clearCredentials()
         
-        // Wait for async operation to complete
-        try await Task.sleep(nanoseconds: 100_000_000)
-        
-        await MainActor.run {
-            #expect(networkService.baseURL.isEmpty)
-            #expect(networkService.accessToken == nil)
-            #expect(networkService.currentAuthType == .jwt)
-        }
+        #expect(networkService.baseURL.isEmpty)
+        #expect(networkService.accessToken == nil)
+        #expect(networkService.currentAuthType == .jwt)
     }
     
     @Test("NetworkService should update credentials from current user")
@@ -55,34 +51,29 @@ struct NetworkServiceTests {
         }
         
         let networkService = NetworkService(userManager: userManager)
+        #expect(networkService.accessToken == "test-token-123")
+        networkService.clearCredentials()
         networkService.updateCredentialsFromCurrentUser()
-        
-        // Wait a bit for async updates
-        try await Task.sleep(nanoseconds: 100_000_000) // 0.1 seconds
-        
-        await MainActor.run {
-            #expect(networkService.baseURL == "https://example.com")
-            #expect(networkService.accessToken == "test-token-123")
-            #expect(networkService.currentAuthType == .jwt)
-        }
+
+        #expect(networkService.baseURL == "https://example.com")
+        #expect(networkService.accessToken == "test-token-123")
+        #expect(networkService.currentAuthType == .jwt)
     }
     
-    @Test("ImmichError shouldLogout should return correct values")
-    func testImmichErrorShouldLogout() {
-        #expect(ImmichError.notAuthenticated.shouldLogout == true)
-        #expect(ImmichError.forbidden.shouldLogout == true)
-        #expect(ImmichError.serverError(500).shouldLogout == false)
-        #expect(ImmichError.networkError.shouldLogout == false)
-        #expect(ImmichError.clientError(404).shouldLogout == false)
-        #expect(ImmichError.invalidURL.shouldLogout == false)
+    @Test("Missing credentials are a local error, not an HTTP 401")
+    func testMissingCredentials() async {
+        let network = NetworkService(userManager: UserManager(storage: MockUserStorage()))
+        network.onUnauthorized = { Issue.record("No server response was received") }
+        await #expect(throws: ImmichError.missingCredentials) {
+            try await network.makeDataRequest(endpoint: "/api/users/me")
+        }
     }
     
     @Test("ImmichError should have correct error descriptions")
     func testImmichErrorDescriptions() {
-        #expect(ImmichError.notAuthenticated.errorDescription?.contains("authenticated") == true)
-        #expect(ImmichError.forbidden.errorDescription?.contains("forbidden") == true)
-        #expect(ImmichError.invalidURL.errorDescription?.contains("Invalid URL") == true)
-        #expect(ImmichError.networkError.errorDescription?.contains("Network") == true)
+        let errors: [ImmichError] = [.missingCredentials, .notAuthenticated, .forbidden, .invalidURL,
+                                     .networkError, .invalidResponse, .clientError(400)]
+        #expect(Set(errors.compactMap(\.errorDescription)).count == errors.count)
         
         if case .serverError(let code) = ImmichError.serverError(500) {
             #expect(code == 500)

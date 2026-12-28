@@ -121,7 +121,7 @@ class SlideshowViewModel: ObservableObject {
     private var assetQueue: [ImmichAsset] = []
     private var isLoadingAssets = false
     private var hasMoreAssets = true
-    private var currentPage = 1
+    private var nextCursor: String?
     private var isSharedAlbum = false
     
     // MARK: - Dependencies
@@ -350,7 +350,7 @@ class SlideshowViewModel: ObservableObject {
         guard let albumId = albumId, let albumService = albumService else { return }
         
         do {
-            let album = try await albumService.getAlbumInfo(albumId: albumId, withoutAssets: true)
+            let album = try await albumService.getAlbumInfo(albumId: albumId)
             debugLog("SlideshowViewModel: Album info - shared: \(album.shared)")
             isSharedAlbum = album.shared
         } catch {
@@ -374,54 +374,30 @@ class SlideshowViewModel: ObservableObject {
                 // Sequential mode: find the starting asset by searching through pages
                 debugLog("SlideshowViewModel: Looking for starting asset: \(startingAssetId ?? "none")")
                 
-                var foundStartingAsset = false
-                var allImageAssets: [ImmichAsset] = []
-                var page = 1
-                let pageSize = 100
-                
-                // Keep fetching pages until we find the starting asset or run out of assets
-                while !foundStartingAsset {
-                    let result = try await assetProvider.fetchAssets(page: page, limit: pageSize)
+                var cursor: String?
+                assetQueue = []
+                nextCursor = nil
+                for _ in 0..<100 {
+                    try Task.checkCancellation()
+                    let result = try await assetProvider.fetchAssets(cursor: cursor, limit: 100)
                     let imageAssets = result.assets.filter { $0.type == .image }
-                    
-                    debugLog("SlideshowViewModel: Fetched page \(page) with \(imageAssets.count) images")
-                    
-                    // Check if starting asset is in this batch
+
+                    // Retain the first playable page and its cursor if the target is missing.
+                    if assetQueue.isEmpty && !imageAssets.isEmpty {
+                        assetQueue = imageAssets
+                        nextCursor = result.nextCursor
+                        if startingAssetId == nil { break }
+                    }
                     if let targetId = startingAssetId,
                        let targetIndex = imageAssets.firstIndex(where: { $0.id == targetId }) {
-                        // Found it! Start from this asset
                         assetQueue = Array(imageAssets.dropFirst(targetIndex))
-                        currentPage = page
-                        hasMoreAssets = result.nextPage != nil
-                        foundStartingAsset = true
-                        debugLog("SlideshowViewModel: Found starting asset \(targetId) at index \(targetIndex) on page \(page)")
-                    } else if result.nextPage == nil {
-                        // No more pages, use what we have from page 1
-                        if allImageAssets.isEmpty {
-                            allImageAssets = imageAssets
-                        }
-                        assetQueue = allImageAssets
-                        currentPage = 1
-                        hasMoreAssets = false
-                        foundStartingAsset = true
-                        debugLog("SlideshowViewModel: Starting asset not found, starting from beginning")
-                    } else if page == 1 {
-                        // Save first page in case we need to fall back
-                        allImageAssets = imageAssets
-                        page += 1
-                    } else {
-                        page += 1
-                    }
-                    
-                    // Safety limit to prevent infinite loops
-                    if page > 100 {
-                        assetQueue = allImageAssets
-                        currentPage = 1
-                        hasMoreAssets = true
-                        debugLog("SlideshowViewModel: Hit page limit, starting from beginning")
+                        nextCursor = result.nextCursor
                         break
                     }
+                    cursor = result.nextCursor
+                    if cursor == nil { break }
                 }
+                hasMoreAssets = nextCursor != nil
                 
                 if let firstQueueAsset = assetQueue.first {
                     debugLog("SlideshowViewModel: First asset in queue: \(firstQueueAsset.id)")
@@ -518,13 +494,13 @@ class SlideshowViewModel: ObservableObject {
             if settings.enableShuffle && !isSharedAlbum {
                 searchResult = try await assetProvider.fetchRandomAssets(limit: 100)
             } else {
-                currentPage += 1
-                searchResult = try await assetProvider.fetchAssets(page: currentPage, limit: 100)
+                searchResult = try await assetProvider.fetchAssets(cursor: nextCursor, limit: 100)
             }
             
             let imageAssets = searchResult.assets.filter { $0.type == .image }
             assetQueue.append(contentsOf: imageAssets)
-            hasMoreAssets = searchResult.nextPage != nil || (settings.enableShuffle && !isSharedAlbum)
+            nextCursor = searchResult.nextCursor
+            hasMoreAssets = nextCursor != nil || (settings.enableShuffle && !isSharedAlbum)
             isLoadingAssets = false
             debugLog("SlideshowViewModel: Loaded \(imageAssets.count) more assets, total queue: \(assetQueue.count)")
         } catch {

@@ -262,14 +262,16 @@ struct SlideshowAlbumPicker: View {
                         }
                     }
                     
-                    HStack(spacing: 8) {
-                        Image(systemName: "photo.stack")
-                            .font(.caption2)
-                        Text("\(album.assetCount)")
-                            .font(.caption)
-                            .fontWeight(.medium)
+                    if let count = album.assetCount {
+                        HStack(spacing: 8) {
+                            Image(systemName: "photo.stack")
+                                .font(.caption2)
+                            Text("\(count)")
+                                .font(.caption)
+                                .fontWeight(.medium)
+                        }
+                        .foregroundColor(PickerTheme.accent)
                     }
-                    .foregroundColor(PickerTheme.accent)
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 14)

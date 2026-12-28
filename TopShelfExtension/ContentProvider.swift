@@ -235,15 +235,16 @@ class ContentProvider: TVTopShelfContentProvider {
         }
         
         let searchRequest: [String: Any] = [
-            "page": 1,
             "size": TOTAL_ITEMS_COUNT,
             "withPeople": false,
-            "order": "desc",
+            "orderBy": ["field": "fileCreatedAt", "direction": "desc"],
+            "filter": ["visibility": ["eq": "timeline"]],
             "withExif": true,
         ]
         debugLog("TopShelf: Search request: \(searchRequest)")
         
         var request = URLRequest(url: url)
+        request.httpShouldHandleCookies = false
         request.httpMethod = "POST"
         
         // Set authentication header based on auth type
@@ -276,7 +277,7 @@ class ContentProvider: TVTopShelfContentProvider {
         
         debugLog("TopShelf: Decoding response...")
         let searchResponse = try JSONDecoder().decode(SimpleSearchResponse.self, from: data)
-        let allImageAssets = searchResponse.assets.items.filter { $0.type == "IMAGE" }
+        let allImageAssets = searchResponse.assets.items.filter(\.isTimelineImage)
       
         let landscapeAssets = allImageAssets.filter { $0.isLandscape }
        
@@ -286,8 +287,6 @@ class ContentProvider: TVTopShelfContentProvider {
     }
     
     private func fetchRandomPhotos(serverURL: String, accessToken: String, authType: SavedUser.AuthType) async throws -> [SimpleAsset] {
-        // POST /api/search/random works on both Immich v2 and v3
-        // (GET /api/assets/random was removed in v3)
         let urlString = "\(serverURL)/api/search/random"
         debugLog("TopShelf: Making request to: \(urlString)")
         guard let url = URL(string: urlString) else {
@@ -297,10 +296,12 @@ class ContentProvider: TVTopShelfContentProvider {
         
         let searchRequest: [String: Any] = [
             "size": TOTAL_ITEMS_COUNT,
+            "filter": ["visibility": ["eq": "timeline"]],
             "withExif": true,
         ]
         
         var request = URLRequest(url: url)
+        request.httpShouldHandleCookies = false
         request.httpMethod = "POST"
         
         // Set authentication header based on auth type
@@ -333,7 +334,7 @@ class ContentProvider: TVTopShelfContentProvider {
         
         debugLog("TopShelf: Decoding random response...")
         let randomAssets = try JSONDecoder().decode([SimpleAsset].self, from: data)
-        let allImageAssets = randomAssets.filter { $0.type == "IMAGE" }
+        let allImageAssets = randomAssets.filter(\.isTimelineImage)
         debugLog("TopShelf: Found \(allImageAssets.count) total random image assets")
         
         let landscapeAssets = allImageAssets.filter { $0.isLandscape }
@@ -373,7 +374,7 @@ class ContentProvider: TVTopShelfContentProvider {
         let tempImageURL = tempDir.appendingPathComponent("\(asset.id)_temp.webp")
         
         // Download image
-        let thumbnailURL = "\(serverURL)/api/assets/\(asset.id)/thumbnail?format=webp&size=preview"
+        let thumbnailURL = "\(serverURL)/api/assets/\(asset.id)/thumbnail?size=preview"
         debugLog("TopShelf: Downloading image from: \(thumbnailURL)")
         guard let url = URL(string: thumbnailURL) else { 
             debugLog("TopShelf: Invalid thumbnail URL")
@@ -381,6 +382,7 @@ class ContentProvider: TVTopShelfContentProvider {
         }
         
         var request = URLRequest(url: url)
+        request.httpShouldHandleCookies = false
         
         // Set authentication header based on auth type
         if authType == .apiKey {
@@ -429,6 +431,7 @@ class ContentProvider: TVTopShelfContentProvider {
         }
         
         var request = URLRequest(url: url)
+        request.httpShouldHandleCookies = false
         
         // Set authentication header based on auth type
         if authType == .apiKey {
@@ -493,8 +496,12 @@ class ContentProvider: TVTopShelfContentProvider {
 struct SimpleAsset: Codable, Identifiable {
     let id: String
     let type: String
+    let visibility: String
     let originalFileName: String
     let exifInfo: SimpleExifInfo?
+
+    // Only timeline images may be displayed outside the app, even in a mixed response.
+    var isTimelineImage: Bool { type == "IMAGE" && visibility == "timeline" }
     
     var isLandscape: Bool {
         guard let exif = exifInfo,

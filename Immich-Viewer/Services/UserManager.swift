@@ -7,9 +7,11 @@ class UserManager: ObservableObject {
     @Published var currentUser: SavedUser?
     
     private let storage: UserStorageWithTokens
+    let session: URLSession
     
-    init(storage: UserStorageWithTokens? = nil) {
+    init(storage: UserStorageWithTokens? = nil, session: URLSession = .shared) {
         self.storage = storage ?? HybridUserStorage()
+        self.session = session
         loadUsers()
     }
     
@@ -139,7 +141,7 @@ class UserManager: ObservableObject {
         let savedUser = SavedUser(
             id: userId,
             email: authResponse.userEmail,
-            name: authResponse.name,
+            name: authResponse.name ?? authResponse.userEmail,
             serverURL: serverURL,
             authType: .jwt,
             profileImageData: profileImageData
@@ -174,7 +176,7 @@ class UserManager: ObservableObject {
         let savedUser = SavedUser(
             id: userId,
             email: email,
-            name: userInfo.name,
+            name: userInfo.name ?? userInfo.email,
             serverURL: serverURL,
             authType: .apiKey,
             profileImageData: profileImageData
@@ -196,7 +198,7 @@ class UserManager: ObservableObject {
     /// Loads user profile image for the current user
     func loadUserProfileImage(userId: String) async throws -> UIImage {
         guard let networkService = createNetworkServiceForCurrentUser() else {
-            throw ImmichError.notAuthenticated
+            throw ImmichError.missingCredentials
         }
         
         let user: User = try await networkService.makeRequest(
@@ -295,8 +297,9 @@ class UserManager: ObservableObject {
     }
     
     private func performLogin(serverURL: String, email: String, password: String) async throws -> AuthResponse {
-        let loginURL = URL(string: "\(serverURL)/api/auth/login")!
+        guard let loginURL = URL(string: "\(serverURL)/api/auth/login") else { throw ImmichError.invalidURL }
         var request = URLRequest(url: loginURL)
+        request.httpShouldHandleCookies = false
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         
@@ -307,13 +310,19 @@ class UserManager: ObservableObject {
         
         request.httpBody = try JSONSerialization.data(withJSONObject: loginData)
         
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await session.data(for: request)
         
         guard let httpResponse = response as? HTTPURLResponse else {
             throw NSError(domain: "UserManager", code: -1, userInfo: [NSLocalizedDescriptionKey: "Invalid response"])
         }
         
         guard httpResponse.statusCode == 200 || httpResponse.statusCode == 201 else {
+            if httpResponse.statusCode == 401 {
+                throw NSError(domain: "UserManager", code: 401, userInfo: [
+                    NSLocalizedDescriptionKey: String(localized: "Authentication failed. Please check your login credentials and try again.")
+                ])
+            }
+            if httpResponse.statusCode == 403 { throw ImmichError.forbidden }
             if let errorResponse = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                let message = errorResponse["message"] as? String {
                 throw NSError(domain: "UserManager", code: httpResponse.statusCode, userInfo: [NSLocalizedDescriptionKey: message])
@@ -322,22 +331,25 @@ class UserManager: ObservableObject {
             }
         }
         
-        return try JSONDecoder().decode(AuthResponse.self, from: data)
+        return try NetworkService.decode(AuthResponse.self, from: data)
     }
     
     private func validateApiKey(serverURL: String, apiKey: String) async throws -> User {
-        let userURL = URL(string: "\(serverURL)/api/users/me")!
+        guard let userURL = URL(string: "\(serverURL)/api/users/me") else { throw ImmichError.invalidURL }
         var request = URLRequest(url: userURL)
+        request.httpShouldHandleCookies = false
         request.httpMethod = "GET"
         request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
         
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await session.data(for: request)
         
         guard let httpResponse = response as? HTTPURLResponse else {
             throw NSError(domain: "UserManager", code: -1, userInfo: [NSLocalizedDescriptionKey: "Invalid response"])
         }
         
         guard httpResponse.statusCode == 200 else {
+            if httpResponse.statusCode == 401 { throw ImmichError.notAuthenticated }
+            if httpResponse.statusCode == 403 { throw ImmichError.forbidden }
             if let errorResponse = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                let message = errorResponse["message"] as? String {
                 throw NSError(domain: "UserManager", code: httpResponse.statusCode, userInfo: [NSLocalizedDescriptionKey: message])
@@ -346,7 +358,7 @@ class UserManager: ObservableObject {
             }
         }
         
-        return try JSONDecoder().decode(User.self, from: data)
+        return try NetworkService.decode(User.self, from: data)
     }
     
     // MARK: - Current User Persistence

@@ -104,30 +104,18 @@ class ExploreService: ObservableObject {
         return markers
     }
     
-    /// Fetch all assets with location data (used for stats calculation)
+    /// Count countries on the timeline, matching the scope of location summaries.
     /// Note: This is a heavier operation than fetchLocationSummaries and should be used sparingly
     func fetchAllLocationAssets() async throws -> [ImmichAsset] {
         var allAssets: [ImmichAsset] = []
-        var page = 1
-        let pageSize = 1000
-        
-        while true {
-            let searchRequest: [String: Any] = [
-                "page": page,
-                "size": pageSize,
-                "withExif": true,
-                "order": "desc"
-            ]
-            
-            let result: SearchResponse = try await networkService.makeRequest(
-                endpoint: "/api/search/metadata",
-                method: .POST,
-                body: searchRequest,
-                responseType: SearchResponse.self
+        var cursor: String?
+        repeat {
+            let result = try await networkService.searchMetadata(
+                filter: AssetFilter.timeline(), cursor: cursor, limit: 1000
             )
             
             // Filter assets that have country information in EXIF
-            let assetsWithCountry = result.assets.items.filter { asset in
+            let assetsWithCountry = result.assets.filter { asset in
                 guard let exifInfo = asset.exifInfo,
                       let country = exifInfo.country,
                       !country.isEmpty else {
@@ -138,13 +126,8 @@ class ExploreService: ObservableObject {
             
             allAssets.append(contentsOf: assetsWithCountry)
             
-            // Check if there are more pages
-            if result.assets.nextPage == nil || result.assets.items.isEmpty {
-                break
-            }
-            
-            page += 1
-        }
+            cursor = result.nextCursor
+        } while cursor != nil
         
         return allAssets
     }
@@ -173,65 +156,9 @@ class ExploreService: ObservableObject {
         return matchingIds
     }
     
-    /// Fetch assets by their IDs (paginated)
-    func fetchAssetsByIds(_ ids: [String], page: Int, limit: Int) async throws -> SearchResult {
-        guard !ids.isEmpty else {
-            return SearchResult(assets: [], total: 0, nextPage: nil)
-        }
-        
-        let pageSize = max(limit, 1)
-        let startIndex = max((page - 1) * pageSize, 0)
-        let endIndex = min(startIndex + pageSize, ids.count)
-        
-        guard startIndex < ids.count else {
-            return SearchResult(assets: [], total: ids.count, nextPage: nil)
-        }
-        
-        let pageIds = Array(ids[startIndex..<endIndex])
-        
-        // Fetch assets by ID using bulk endpoint or individual requests
-        var assets: [ImmichAsset] = []
-        
-        // Try bulk fetch first
-        let searchRequest: [String: Any] = [
-            "id": ["in": pageIds],
-            "withExif": true,
-            "withPeople": true
-        ]
-        
-        do {
-            let result: SearchResponse = try await networkService.makeRequest(
-                endpoint: "/api/search/metadata",
-                method: .POST,
-                body: searchRequest,
-                responseType: SearchResponse.self
-            )
-            assets = result.assets.items
-        } catch {
-            debugLog("ExploreService: Bulk fetch failed, falling back to individual fetches: \(error)")
-            // Fallback: fetch individually (slower but more reliable)
-            for id in pageIds {
-                do {
-                    let asset: ImmichAsset = try await networkService.makeRequest(
-                        endpoint: "/api/assets/\(id)",
-                        method: .GET,
-                        responseType: ImmichAsset.self
-                    )
-                    assets.append(asset)
-                } catch {
-                    debugLog("ExploreService: Failed to fetch asset \(id): \(error)")
-                }
-            }
-        }
-        
-        let hasMore = endIndex < ids.count
-        let nextPage: String? = hasMore ? String(page + 1) : nil
-        
-        return SearchResult(
-            assets: assets,
-            total: ids.count,
-            nextPage: nextPage
-        )
+    /// The country provider supplies one page of IDs at a time.
+    func fetchAssetsByIds(_ ids: [String]) async throws -> [ImmichAsset] {
+        try await networkService.searchMarkerAssets(ids: ids, withPeople: true)
     }
     
     /// Invalidate the cache (e.g., on user switch)

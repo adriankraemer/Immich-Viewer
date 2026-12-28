@@ -7,7 +7,7 @@ class AlbumListViewModel: ObservableObject {
     @Published var albums: [ImmichAlbum] = []
     @Published var isLoading = false
     @Published var errorMessage: String?
-    @Published var favoritesCount: Int = 0
+    @Published var favoritesCount: Int?
     @Published var firstFavoriteAssetId: String?
     @Published var selectedAlbum: ImmichAlbum?
     
@@ -84,14 +84,16 @@ class AlbumListViewModel: ObservableObject {
     
     /// Loads the favorites count for the synthetic favorites album
     func loadFavoritesCount() {
-        guard authService.isAuthenticated else { return }
-        
+        guard authService.isAuthenticated, let userId = userManager.currentUser?.id else { return }
+        favoritesCount = nil
+        firstFavoriteAssetId = nil
+
         Task {
             do {
-                let result = try await assetService.fetchAssets(page: 1, limit: nil, isFavorite: true)
-                debugLog("AlbumListViewModel: Fetched favorites count: \(result.total)")
-                self.favoritesCount = result.total
-                self.firstFavoriteAssetId = result.assets.first?.id
+                let summary = try await assetService.fetchFavoritesSummary()
+                guard userManager.currentUser?.id == userId else { return }
+                favoritesCount = summary.total
+                firstFavoriteAssetId = summary.thumbnailId
             } catch {
                 debugLog("AlbumListViewModel: Failed to fetch favorites count: \(error)")
             }
@@ -144,11 +146,8 @@ class AlbumListViewModel: ObservableObject {
             albumThumbnailAssetId: firstFavoriteAssetId,
             createdAt: ISO8601DateFormatter().string(from: Date()),
             updatedAt: ISO8601DateFormatter().string(from: Date()),
-            albumUsers: [],
-            assets: [],
+            albumUsers: [AlbumUser(role: "owner", user: owner)],
             assetCount: favoritesCount,
-            ownerId: user.id,
-            owner: owner,
             shared: false,
             hasSharedLink: false,
             isActivityEnabled: false,

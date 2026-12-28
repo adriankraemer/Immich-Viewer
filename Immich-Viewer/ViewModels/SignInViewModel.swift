@@ -11,7 +11,7 @@ enum SignInMode {
 @MainActor
 class SignInViewModel: ObservableObject {
     // MARK: - Published Properties (Form State)
-    @Published var serverURL = "https://immich.app:2283"
+    @Published var serverURL = "https://demo.immich.app"
     @Published var email = ""
     @Published var password = ""
     @Published var apiKey = ""
@@ -44,7 +44,8 @@ class SignInViewModel: ObservableObject {
     }
     
     var headerSubtitle: String {
-        mode == .addUser ? String(localized: "Connect another Immich server") : String(localized: "Sign in to continue")
+        if mode == .addUser { return String(localized: "Connect another Immich server") }
+        return authService.signInReason?.localizedDescription ?? String(localized: "Sign in to continue")
     }
     
     var buttonTitle: String {
@@ -76,6 +77,11 @@ class SignInViewModel: ObservableObject {
         self.mode = mode
         self.onUserAdded = onUserAdded
         self.onDismiss = onDismiss
+        if mode == .signIn, let user = userManager.currentUser {
+            serverURL = user.serverURL
+            email = user.email
+            showApiKeyLogin = user.authType == .apiKey
+        }
     }
     
     // MARK: - Public Methods

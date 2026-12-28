@@ -168,20 +168,7 @@ struct UniversalErrorDisplayView: View {
     private var userFriendlyDescription: String {
         // Known specific errors
         if let immichError = error as? ImmichError {
-            switch immichError {
-            case .notAuthenticated:
-                return String(localized: "Authentication failed. Please check your login credentials and try again.")
-            case .forbidden:
-                return String(localized: "Access forbidden. Please check your permissions or contact your administrator.")
-            case .invalidURL:
-                return String(localized: "Invalid server URL. Please check your server configuration in settings.")
-            case .serverError(let statusCode):
-                return String(localized: "Server communication error (HTTP \(statusCode)). Please check your connection and server status.")
-            case .networkError:
-                return String(localized: "Network connection error. Please check your internet connection.")
-            case .clientError(let statusCode):
-                return String(localized: "Request error (HTTP \(statusCode)). Please try again or contact support if the issue persists.")
-            }
+            return immichError.localizedDescription
         }
         
         // Handle slideshow-specific errors

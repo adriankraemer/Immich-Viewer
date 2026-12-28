@@ -151,21 +151,11 @@ class FolderService: ObservableObject {
         }
         
         // Fetch the most recent asset in this folder
-        let searchRequest: [String: Any] = [
-            "page": 1,
-            "size": 1,
-            "order": "desc",
-            "originalPath": folderPath
-        ]
-        
-        let result: SearchResponse = try await networkService.makeRequest(
-            endpoint: "/api/search/metadata",
-            method: .POST,
-            body: searchRequest,
-            responseType: SearchResponse.self
+        let result = try await networkService.searchMetadata(
+            filter: AssetFilter.timeline(folderPath: folderPath), limit: 1
         )
         
-        guard let firstAsset = result.assets.items.first else {
+        guard let firstAsset = result.assets.first else {
             return nil
         }
         

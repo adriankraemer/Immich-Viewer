@@ -239,6 +239,13 @@ struct ContentView: View {
             .navigationBarHidden(true)
         }
         .navigationViewStyle(StackNavigationViewStyle())
+        .onChange(of: authService.isAuthenticated) { _, authenticated in
+            if !authenticated {
+                inactivityTimer?.invalidate()
+                inactivityTimer = nil
+                showingAutoSlideshow = false
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .refreshAllTabs)) { _ in
             // Refresh all tabs by generating a new UUID (triggers view refresh via .id modifier)
             refreshTrigger = UUID()
@@ -297,7 +304,7 @@ struct ContentView: View {
     private func startInactivityTimer() {
         inactivityTimer?.invalidate()
         inactivityTimer = nil
-        if autoSlideshowTimeout > 0 {
+        if authService.isAuthenticated && autoSlideshowTimeout > 0 {
             debugLog("ContentView: Starting inactivity timer with timeout: \(autoSlideshowTimeout) minutes")
             // Check every second if timeout has been reached
             inactivityTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in

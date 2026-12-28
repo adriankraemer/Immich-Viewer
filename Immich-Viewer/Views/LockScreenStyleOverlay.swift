@@ -73,7 +73,7 @@ struct LockScreenStyleOverlay: View {
             // MARK: - Photo Info with Glassmorphism
             VStack(alignment: .trailing, spacing: 8) {
                 // People names
-                let nonEmptyNames = asset.people.map(\.name).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+                let nonEmptyNames = (asset.people ?? []).map(\.name).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
                 
                 if !nonEmptyNames.isEmpty {
                     Text(nonEmptyNames.joined(separator: ", "))

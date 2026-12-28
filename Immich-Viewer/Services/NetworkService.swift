@@ -7,54 +7,37 @@ class NetworkService: ObservableObject {
     @Published var accessToken: String?
     @Published var currentAuthType: SavedUser.AuthType = .jwt
     
-    private let session = URLSession.shared
+    private let session: URLSession
     private weak var userManager: UserManager?
+    private(set) var credentialVersion = UUID()
+    @MainActor var onUnauthorized: (() -> Void)?
     
     init(userManager: UserManager) {
         self.userManager = userManager
+        self.session = userManager.session
         loadCurrentUserCredentials()
     }
     
     // MARK: - Current User Credential Loading
     private func loadCurrentUserCredentials() {
-        guard let userManager = userManager else {
-            debugLog("NetworkService: No UserManager available")
-            return
-        }
-        
-        if let serverURL = userManager.currentUserServerURL,
-           let token = userManager.currentUserToken,
-           let authType = userManager.currentUserAuthType {
-            
-            DispatchQueue.main.async {
-                self.baseURL = serverURL
-                self.accessToken = token
-                self.currentAuthType = authType
-            }
-            
-            debugLog("NetworkService: Loaded current user credentials - baseURL: \(serverURL), authType: \(authType)")
-        } else {
-            debugLog("NetworkService: No current user credentials found")
-            DispatchQueue.main.async {
-                self.baseURL = ""
-                self.accessToken = nil
-                self.currentAuthType = .jwt
-            }
-        }
+        credentialVersion = UUID()
+        let user = userManager?.currentUser
+        baseURL = user?.serverURL ?? ""
+        accessToken = userManager?.currentUserToken
+        currentAuthType = user?.authType ?? .jwt
     }
     
     /// Updates the network service with the current user's credentials
-    func updateCredentialsFromCurrentUser() {
+    @MainActor func updateCredentialsFromCurrentUser() {
         loadCurrentUserCredentials()
     }
     
     /// Clears all credentials when user logs out
-    func clearCredentials() {
-        DispatchQueue.main.async {
-            self.baseURL = ""
-            self.accessToken = nil
-            self.currentAuthType = .jwt
-        }
+    @MainActor func clearCredentials() {
+        credentialVersion = UUID()
+        baseURL = ""
+        accessToken = nil
+        currentAuthType = .jwt
         debugLog("NetworkService: Cleared all credentials")
     }
     
@@ -63,9 +46,9 @@ class NetworkService: ObservableObject {
     /// Builds an authenticated URLRequest with proper headers based on current auth type
     /// Supports both JWT (Bearer token) and API key authentication
     private func buildAuthenticatedRequest(endpoint: String, method: HTTPMethod = .GET, body: [String: Any]? = nil) throws -> URLRequest {
-        guard let accessToken = accessToken, !baseURL.isEmpty else {
+        guard let accessToken, !accessToken.isEmpty, !baseURL.isEmpty else {
             debugLog("NetworkService: No access token or server URL available")
-            throw ImmichError.notAuthenticated
+            throw ImmichError.missingCredentials
         }
         
         let urlString = "\(baseURL)\(endpoint)"
@@ -76,6 +59,8 @@ class NetworkService: ObservableObject {
         
         var request = URLRequest(url: url)
         request.httpMethod = method.rawValue
+        // Immich prioritizes session cookies over x-api-key, even across accounts.
+        request.httpShouldHandleCookies = false
         
         // Set authentication header based on auth type (API key vs JWT)
         if currentAuthType == .apiKey {
@@ -104,11 +89,6 @@ class NetworkService: ObservableObject {
         
         guard httpResponse.statusCode == 200 else {
             debugLog("NetworkService: HTTP error\(context.isEmpty ? "" : " in \(context)") with status \(httpResponse.statusCode)")
-            #if DEBUG
-            if let responseString = String(data: data, encoding: .utf8) {
-                debugLog("NetworkService: Response body: \(responseString)")
-            }
-            #endif
             
             // Map HTTP status codes to appropriate ImmichError types
             switch httpResponse.statusCode {
@@ -129,14 +109,11 @@ class NetworkService: ObservableObject {
         
         return data
     }
-    func makeRequest<T: Codable>(
-        endpoint: String,
-        method: HTTPMethod = .GET,
-        body: [String: Any]? = nil,
-        responseType: T.Type
-    ) async throws -> T {
+
+    // Serialize credential snapshots and account changes, not network I/O or decoding.
+    @MainActor private func send(endpoint: String, method: HTTPMethod, body: [String: Any]?) async throws -> Data {
+        let version = credentialVersion
         let request = try buildAuthenticatedRequest(endpoint: endpoint, method: method, body: body)
-        debugLog("NetworkService: Making request to \(request.url?.absoluteString ?? endpoint)")
         
         let (data, response): (Data, URLResponse)
         do {
@@ -147,41 +124,38 @@ class NetworkService: ObservableObject {
             throw ImmichError.networkError
         }
         
-        let validatedData = try processResponse(response, data: data, context: "makeRequest")
-        
+        // A late response from an old account must never sign out its replacement.
+        guard version == credentialVersion else { throw CancellationError() }
         do {
-            let result = try JSONDecoder().decode(responseType, from: validatedData)
-            debugLog("NetworkService: Successfully decoded response")
-            return result
+            return try processResponse(response, data: data, context: request.url?.path ?? "")
+        } catch ImmichError.notAuthenticated {
+            onUnauthorized?()
+            throw ImmichError.notAuthenticated
+        }
+    }
+
+    func makeRequest<T: Decodable>(
+        endpoint: String,
+        method: HTTPMethod = .GET,
+        body: [String: Any]? = nil,
+        responseType: T.Type
+    ) async throws -> T {
+        let data = try await send(endpoint: endpoint, method: method, body: body)
+        return try Self.decode(responseType, from: data)
+    }
+
+    static func decode<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
+        do {
+            return try JSONDecoder().decode(type, from: data)
         } catch {
-            debugLog("NetworkService: Failed to decode response: \(error)")
-            #if DEBUG
-            if let responseString = String(data: validatedData, encoding: .utf8) {
-                debugLog("NetworkService: Raw response: \(responseString)")
-            }
-            #endif
-            throw error
+            debugLog("NetworkService: Failed to decode \(type): \(error)")
+            throw ImmichError.invalidResponse
         }
     }
     
     /// Makes a request that returns raw Data (for images, videos, etc.)
-    /// Removes Content-Type header to avoid JSON encoding for binary data
     func makeDataRequest(endpoint: String) async throws -> Data {
-        var request = try buildAuthenticatedRequest(endpoint: endpoint, method: .GET, body: nil)
-        
-        // Remove Content-Type header for binary data requests
-        request.setValue(nil, forHTTPHeaderField: "Content-Type")
-        
-        let (data, response): (Data, URLResponse)
-        do {
-            (data, response) = try await session.data(for: request)
-        } catch {
-            debugLog("NetworkService: Network error occurred in makeDataRequest: \(error)")
-            // Handle network connectivity issues (timeouts, connection refused, DNS failures, etc.)
-            throw ImmichError.networkError
-        }
-        
-        return try processResponse(response, data: data, context: "makeDataRequest")
+        try await send(endpoint: endpoint, method: .GET, body: nil)
     }
 }
 
@@ -195,7 +169,9 @@ enum HTTPMethod: String {
 }
 
 /// Custom error types for Immich API interactions
-enum ImmichError: Error, LocalizedError {
+enum ImmichError: Error, LocalizedError, Equatable {
+    case missingCredentials
+    case invalidResponse
     case notAuthenticated           // 401 - Invalid/expired token
     case forbidden                  // 403 - Access denied
     case invalidURL                 // Malformed URL
@@ -203,30 +179,24 @@ enum ImmichError: Error, LocalizedError {
     case networkError              // Network connectivity issues (timeouts, DNS, etc.)
     case clientError(Int)          // 4xx (except 401/403)
     
-    /// Determines if this error should trigger automatic logout
-    var shouldLogout: Bool {
-        switch self {
-        case .notAuthenticated, .forbidden:
-            return true
-        case .serverError, .networkError, .invalidURL, .clientError:
-            return false
-        }
-    }
-    
     var errorDescription: String? {
         switch self {
+        case .missingCredentials:
+            return String(localized: "Not authenticated. Please check your credentials.")
+        case .invalidResponse:
+            return String(localized: "Data parsing error. The server returned unexpected data format.")
         case .notAuthenticated:
-            return "Not authenticated. Please log in."
+            return String(localized: "Session or API key rejected. Please sign in again.")
         case .forbidden:
-            return "Access forbidden. Please check your permissions."
+            return String(localized: "Access forbidden. Please check your permissions or contact your administrator.")
         case .invalidURL:
-            return "Invalid URL"
+            return String(localized: "Invalid server URL. Please check your server configuration in settings.")
         case .serverError(let statusCode):
-            return "Server error occurred (HTTP \(statusCode))"
+            return String(localized: "Server communication error (HTTP \(statusCode)). Please check your connection and server status.")
         case .networkError:
-            return "Network error occurred"
+            return String(localized: "Network connection error. Please check your internet connection.")
         case .clientError(let statusCode):
-            return "Client error occurred (HTTP \(statusCode))"
+            return String(localized: "Request error (HTTP \(statusCode)). Please try again or contact support if the issue persists.")
         }
     }
 } 

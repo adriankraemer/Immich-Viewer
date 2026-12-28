@@ -20,7 +20,6 @@ class SimpleVideoPlayerViewModel: ObservableObject {
     
     // MARK: - Internal State
     private var hasAttemptedLoad = false
-    private var hasTriedFallbackEndpoint = false
     
     // MARK: - Initialization
     
@@ -58,57 +57,28 @@ class SimpleVideoPlayerViewModel: ObservableObject {
         await loadVideoFromEndpoint(useOriginal: false)
     }
     
+    /// Use the same header-only authentication for playback, seeking and the original file.
+    func makeVideoAsset(useOriginal: Bool) async throws -> AVURLAsset {
+        let server = authenticationService.baseURL
+        let headers = authenticationService.getAuthHeaders()
+        guard !headers.isEmpty else { throw VideoPlaybackError.authenticationFailed }
+
+        let url = try await (useOriginal
+            ? assetService.loadOriginalVideoURL(asset: asset)
+            : assetService.loadVideoURL(asset: asset))
+        // Don't send a previous account's credentials if the server changed during URL resolution.
+        guard server == authenticationService.baseURL, headers == authenticationService.getAuthHeaders() else {
+            throw CancellationError()
+        }
+        return AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
+    }
+
     /// Loads video from specified endpoint (playback or original)
     private func loadVideoFromEndpoint(useOriginal: Bool) async {
         do {
-            let videoURL: URL
-            if useOriginal {
-                debugLog("SimpleVideoPlayerViewModel: Trying original video endpoint")
-                videoURL = try await assetService.loadOriginalVideoURL(asset: asset)
-            } else {
-                debugLog("SimpleVideoPlayerViewModel: Trying playback video endpoint")
-                videoURL = try await assetService.loadVideoURL(asset: asset)
-            }
-            
-            let headers = authenticationService.getAuthHeaders()
-            
-            debugLog("SimpleVideoPlayerViewModel: Video URL: \(videoURL)")
-            debugLog("SimpleVideoPlayerViewModel: Auth headers count: \(headers.count)")
-            
-            // Build authenticated URL with query parameters
-            let authenticatedURL = addAuthToURL(videoURL, headers: headers)
-            debugLog("SimpleVideoPlayerViewModel: Authenticated URL created")
-            
-            // Create AVURLAsset with options
-            var options: [String: Any] = [:]
-            if !headers.isEmpty {
-                options["AVURLAssetHTTPHeaderFieldsKey"] = headers
-            }
-            
-            let urlAsset = AVURLAsset(url: authenticatedURL, options: options)
-            
-            // Verify the asset is playable before creating player
-            do {
-                let isPlayable = try await urlAsset.load(.isPlayable)
-                
-                guard isPlayable else {
-                    debugLog("SimpleVideoPlayerViewModel: Asset is not playable")
-                    throw VideoPlaybackError.unknown
-                }
-                
-                debugLog("SimpleVideoPlayerViewModel: Asset verified as playable")
-            } catch {
-                debugLog("SimpleVideoPlayerViewModel: Failed to verify asset: \(error)")
-                
-                // If this was the playback endpoint and we haven't tried the original yet, try it
-                if !useOriginal && !hasTriedFallbackEndpoint {
-                    debugLog("SimpleVideoPlayerViewModel: Falling back to original endpoint")
-                    hasTriedFallbackEndpoint = true
-                    await loadVideoFromEndpoint(useOriginal: true)
-                    return
-                }
-                
-                throw error
+            let urlAsset = try await makeVideoAsset(useOriginal: useOriginal)
+            guard try await urlAsset.load(.isPlayable) else {
+                throw VideoPlaybackError.unknown
             }
             
             // Create player
@@ -118,36 +88,19 @@ class SimpleVideoPlayerViewModel: ObservableObject {
             debugLog("SimpleVideoPlayerViewModel: Player created successfully")
             self.player = player
             self.isLoading = false
-            
+        } catch is CancellationError {
+            isLoading = false
+        } catch VideoPlaybackError.authenticationFailed {
+            handleLoadError(VideoPlaybackError.authenticationFailed)
         } catch {
-            debugLog("SimpleVideoPlayerViewModel: Failed to load video: \(error)")
-            
-            // If this was the playback endpoint and we haven't tried the original yet, try it
-            if !useOriginal && !hasTriedFallbackEndpoint {
+            if !useOriginal {
                 debugLog("SimpleVideoPlayerViewModel: Falling back to original endpoint after error")
-                hasTriedFallbackEndpoint = true
                 await loadVideoFromEndpoint(useOriginal: true)
                 return
             }
             
             handleLoadError(error)
         }
-    }
-    
-    private func addAuthToURL(_ url: URL, headers: [String: String]) -> URL {
-        var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
-        var queryItems = components?.queryItems ?? []
-        
-        if let apiKey = headers["x-api-key"] {
-            queryItems.append(URLQueryItem(name: "apiKey", value: apiKey))
-            debugLog("SimpleVideoPlayerViewModel: Added API key to URL")
-        } else if let bearer = headers["Authorization"]?.replacingOccurrences(of: "Bearer ", with: "") {
-            queryItems.append(URLQueryItem(name: "token", value: bearer))
-            debugLog("SimpleVideoPlayerViewModel: Added JWT token to URL")
-        }
-        
-        components?.queryItems = queryItems.isEmpty ? nil : queryItems
-        return components?.url ?? url
     }
     
     /// Retries loading the video
@@ -162,7 +115,6 @@ class SimpleVideoPlayerViewModel: ObservableObject {
         hasAttemptedLoad = true
         isLoading = true
         errorMessage = nil
-        hasTriedFallbackEndpoint = true
         
         // Skip playback endpoint and go directly to original
         await loadVideoFromEndpoint(useOriginal: true)
@@ -176,7 +128,6 @@ class SimpleVideoPlayerViewModel: ObservableObject {
         player?.replaceCurrentItem(with: nil)
         player = nil
         hasAttemptedLoad = false
-        hasTriedFallbackEndpoint = false
     }
     
     // MARK: - Error Handling

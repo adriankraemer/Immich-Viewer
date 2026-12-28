@@ -31,59 +31,34 @@ class AssetService: ObservableObject {
 
     /// Fetches assets with optional filtering by album, person, tag, city, favorites, or folder
     /// Uses different sort orders for All Photos tab vs other views
-    func fetchAssets(page: Int = 1, limit: Int? = nil, albumId: String? = nil, personId: String? = nil, tagId: String? = nil, city: String? = nil, isAllPhotos: Bool = false, isFavorite: Bool = false, folderPath: String? = nil) async throws -> SearchResult {
+    func fetchAssets(cursor: String? = nil, limit: Int? = nil, albumId: String? = nil, personId: String? = nil, tagId: String? = nil, city: String? = nil, isAllPhotos: Bool = false, isFavorite: Bool = false, folderPath: String? = nil) async throws -> SearchResult {
         // Use separate sort order preference for All Photos tab vs other views
         let sortOrder = isAllPhotos 
             ? UserDefaults.standard.allPhotosSortOrder
             : (UserDefaults.standard.string(forKey: "assetSortOrder") ?? "desc")
-        var searchRequest: [String: Any] = [
-            "page": page,
-            "withPeople": true,
-            "order": sortOrder,
-            "withExif": true,
-            // v3 defaults to all visibilities when omitted; request timeline explicitly (v2's default)
-            "visibility": "timeline",
-        ]
-
-        if let limit = limit {
-            searchRequest["size"] = limit
-        }
-
-        if let albumId = albumId {
-            searchRequest["albumIds"] = [albumId]
-        }
-        if let personId = personId {
-            searchRequest["personIds"] = [personId]
-        }
-        if let tagId = tagId {
-            searchRequest["tagIds"] = [tagId]
-        }
-        if isFavorite {
-            searchRequest["isFavorite"] = true
-        }
-        if let city = city {
-            searchRequest["city"] = city
-        }
-        if let folderPath = folderPath, !folderPath.isEmpty {
-            searchRequest["originalPath"] = folderPath
-            searchRequest["path"] = folderPath
-            searchRequest["originalPathPrefix"] = folderPath
-        }
-        let result: SearchResponse = try await networkService.makeRequest(
-            endpoint: "/api/search/metadata",
-            method: .POST,
-            body: searchRequest,
-            responseType: SearchResponse.self
-        )
-        return SearchResult(
-            assets: result.assets.items,
-            total: result.assets.total,
-            nextPage: result.assets.nextPage
+        let filter = AssetFilter.timeline(albumId: albumId, personId: personId, tagId: tagId,
+                                          city: city, isFavorite: isFavorite, folderPath: folderPath)
+        return try await networkService.searchMetadata(
+            filter: filter, cursor: cursor, limit: limit, direction: sortOrder, withPeople: true
         )
     }
 
+    func fetchFavoritesSummary() async throws -> (thumbnailId: String?, total: Int?) {
+        let page = try await fetchAssets(limit: 1, isFavorite: true)
+        let thumbnailId = page.assets.first?.id
+
+        // Statistics require a separate API-key permission. Keep the cover even without it.
+        let statistics = try? await networkService.makeRequest(
+            endpoint: "/api/search/statistics",
+            method: .POST,
+            body: ["filter": AssetFilter.timeline(isFavorite: true)],
+            responseType: SearchStatistics.self
+        )
+        return (thumbnailId, statistics?.total)
+    }
+
     func loadImage(assetId: String, size: String = "thumbnail") async throws -> UIImage? {
-        let endpoint = "/api/assets/\(assetId)/thumbnail?format=webp&size=\(size)"
+        let endpoint = "/api/assets/\(assetId)/thumbnail?size=\(size)"
         let data = try await networkService.makeDataRequest(endpoint: endpoint)
         if let image = UIImage(data: data) {
             // Normalize orientation for thumbnails as well
@@ -154,7 +129,7 @@ class AssetService: ObservableObject {
     /// Uses preview size for best quality while maintaining reasonable file size
     private func loadConvertedImage(asset: ImmichAsset) async throws -> UIImage? {
         // Use preview size for best quality RAW conversion
-        let endpoint = "/api/assets/\(asset.id)/thumbnail?format=webp&size=preview"
+        let endpoint = "/api/assets/\(asset.id)/thumbnail?size=preview"
         
         do {
             let data = try await networkService.makeDataRequest(endpoint: endpoint)
@@ -192,30 +167,13 @@ class AssetService: ObservableObject {
     }
     
     /// Fetches a random selection of assets, useful for slideshows and discovery
-    /// Supports filtering by albums, people, tags, or folder path
-    func fetchRandomAssets(albumIds: [String]? = nil, personIds: [String]? = nil, tagIds: [String]? = nil, folderPath: String? = nil, limit: Int = 50) async throws -> SearchResult {
-        var searchRequest: [String: Any] = [
+    func fetchRandomAssets(filter: [String: Any], limit: Int = 50) async throws -> SearchResult {
+        let searchRequest: [String: Any] = [
             "size": limit,
             "withPeople": true,
             "withExif": true,
-            // v3 defaults to all visibilities when omitted; request timeline explicitly (v2's default)
-            "visibility": "timeline",
+            "filter": filter
         ]
-        
-        if let albumIds = albumIds {
-            searchRequest["albumIds"] = albumIds
-        }
-        if let personIds = personIds {
-            searchRequest["personIds"] = personIds
-        }
-        if let tagIds = tagIds {
-            searchRequest["tagIds"] = tagIds
-        }
-        if let folderPath = folderPath, !folderPath.isEmpty {
-            searchRequest["originalPath"] = folderPath
-            searchRequest["path"] = folderPath
-            searchRequest["originalPathPrefix"] = folderPath
-        }
         
         let assets: [ImmichAsset] = try await networkService.makeRequest(
             endpoint: "/api/search/random",
@@ -224,10 +182,6 @@ class AssetService: ObservableObject {
             responseType: [ImmichAsset].self
         )
         
-        return SearchResult(
-            assets: assets,
-            total: assets.count,
-            nextPage: nil // Random endpoint doesn't have pagination
-        )
+        return SearchResult(assets: assets, nextCursor: nil)
     }
 } 

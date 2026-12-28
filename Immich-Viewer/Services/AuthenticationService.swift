@@ -5,6 +5,7 @@ import Foundation
 class AuthenticationService: ObservableObject {
     @Published var isAuthenticated = false
     @Published var currentUser: Owner?
+    private(set) var signInReason: ImmichError?
     
     private let networkService: NetworkService
     private let userManager: UserManager
@@ -37,13 +38,26 @@ class AuthenticationService: ObservableObject {
     init(networkService: NetworkService, userManager: UserManager) {
         self.networkService = networkService
         self.userManager = userManager
-        self.isAuthenticated = userManager.hasCurrentUser
-        debugLog("AuthenticationService: Initialized with isAuthenticated: \(isAuthenticated), hasCurrentUser: \(userManager.hasCurrentUser)")
-        
-        // Update network service with current user credentials if available
-        networkService.updateCredentialsFromCurrentUser()
-        
-        validateTokenIfNeeded()
+        networkService.onUnauthorized = { [weak self] in
+            // Reauthenticate in place. A rejected request is not a request to delete an account.
+            self?.signInReason = .notAuthenticated
+            self?.clearCredentials()
+        }
+        guard userManager.currentUser != nil else { return }
+        guard !baseURL.isEmpty, accessToken?.isEmpty == false else {
+            signInReason = .missingCredentials
+            return
+        }
+        isAuthenticated = true
+        Task {
+            do {
+                try await fetchUserInfo()
+            } catch {
+                // The transport handles 401. Permission, transport and decoding errors
+                // must not erase the account or prevent access to other features.
+                debugLog("AuthenticationService: Startup validation failed: \(error)")
+            }
+        }
     }
     
     // MARK: - Authentication
@@ -56,41 +70,10 @@ class AuthenticationService: ObservableObject {
                     password: password
                 )
                 
-                // Update network service with current user credentials
-                networkService.updateCredentialsFromCurrentUser()
-                
-                await MainActor.run {
-                    self.isAuthenticated = true
-                    debugLog("AuthenticationService: Successfully authenticated user: \(email)")
-                }
-                
-                // Fetch user details
-                do {
-                    try await self.fetchUserInfo()
-                } catch {
-                    // Create fallback user object from saved user
-                    if let savedUser = userManager.findUser(email: email, serverURL: serverURL) {
-                        await MainActor.run {
-                            self.currentUser = Owner(
-                                id: savedUser.id,
-                                email: savedUser.email,
-                                name: savedUser.name,
-                                profileImagePath: "",
-                                profileChangedAt: "",
-                                avatarColor: "primary"
-                            )
-                        }
-                    }
-                }
-                
-                await MainActor.run {
-                    completion(true, nil)
-                }
-                
+                try await activateCurrentUser()
+                completion(true, nil)
             } catch {
-                await MainActor.run {
-                    completion(false, error.localizedDescription)
-                }
+                completion(false, error.localizedDescription)
             }
         }
     }
@@ -104,41 +87,10 @@ class AuthenticationService: ObservableObject {
                     apiKey: apiKey
                 )
                 
-                // Update network service with current user credentials
-                networkService.updateCredentialsFromCurrentUser()
-                
-                await MainActor.run {
-                    self.isAuthenticated = true
-                    debugLog("AuthenticationService: Successfully authenticated user with API key: \(email)")
-                }
-                
-                // Fetch user details
-                do {
-                    try await self.fetchUserInfo()
-                } catch {
-                    // Create fallback user object from saved user
-                    if let savedUser = userManager.findUser(email: email, serverURL: serverURL) {
-                        await MainActor.run {
-                            self.currentUser = Owner(
-                                id: savedUser.id,
-                                email: savedUser.email,
-                                name: savedUser.name,
-                                profileImagePath: "",
-                                profileChangedAt: "",
-                                avatarColor: "primary"
-                            )
-                        }
-                    }
-                }
-                
-                await MainActor.run {
-                    completion(true, nil)
-                }
-                
+                try await activateCurrentUser()
+                completion(true, nil)
             } catch {
-                await MainActor.run {
-                    completion(false, error.localizedDescription)
-                }
+                completion(false, error.localizedDescription)
             }
         }
     }
@@ -154,70 +106,43 @@ class AuthenticationService: ObservableObject {
                 // Logout current user from UserManager (switches to another user if available)
                 try await userManager.logoutCurrentUser()
                 
-                // Check if we still have a current user after logout (multi-user scenario)
                 if userManager.hasCurrentUser {
-                    // Switch to the next available user
-                    debugLog("AuthenticationService: Switching to next available user after logout")
-                    networkService.updateCredentialsFromCurrentUser()
-                    
-                    await MainActor.run {
-                        self.isAuthenticated = true
-                    }
-                    
-                    // Fetch the new current user info
-                    try await fetchUserInfo()
+                    try await activateCurrentUser()
                 } else {
-                    // No users left, fully sign out
-                    debugLog("AuthenticationService: No users left, fully signing out")
-                    networkService.clearCredentials()
-                    
-                    await MainActor.run {
-                        self.isAuthenticated = false
-                        self.currentUser = nil
-                    }
+                    clearCredentials()
                 }
-                
-                debugLog("AuthenticationService: Successfully completed signout process")
             } catch {
                 debugLog("AuthenticationService: Error during signout: \(error)")
-                
-                // Even if logout fails, still clear the auth state to prevent inconsistent state
-                networkService.clearCredentials()
-                await MainActor.run {
-                    self.isAuthenticated = false
-                    self.currentUser = nil
-                }
             }
         }
     }
     
     func switchUser(_ user: SavedUser) async throws {
         _ = try await userManager.switchToUser(user)
-        
-        // Update network service with current user credentials
+        try await activateCurrentUser()
+    }
+
+    private func activateCurrentUser() async throws {
         networkService.updateCredentialsFromCurrentUser()
-        
-        await MainActor.run {
-            self.isAuthenticated = true
-            debugLog("AuthenticationService: Switched to user \(user.email)")
+        guard let user = userManager.currentUser, !baseURL.isEmpty, accessToken?.isEmpty == false else {
+            signInReason = .missingCredentials
+            clearCredentials()
+            throw ImmichError.missingCredentials
         }
-        
-        // Fetch user details from server
+        signInReason = nil
+        // Use the saved profile if user.read is unavailable or the server is offline.
+        currentUser = Owner(id: user.id, email: user.email, name: user.name,
+                            profileImagePath: nil, profileChangedAt: "", avatarColor: "primary")
+        let version = networkService.credentialVersion
         do {
             try await fetchUserInfo()
+        } catch ImmichError.notAuthenticated {
+            throw ImmichError.notAuthenticated
         } catch {
-            // Create fallback user object from saved user
-            await MainActor.run {
-                self.currentUser = Owner(
-                    id: user.id,
-                    email: user.email,
-                    name: user.name,
-                    profileImagePath: "",
-                    profileChangedAt: "",
-                    avatarColor: "primary"
-                )
-            }
+            debugLog("AuthenticationService: Using saved profile: \(error)")
         }
+        guard version == networkService.credentialVersion else { throw CancellationError() }
+        isAuthenticated = true
     }
 
     
@@ -231,19 +156,23 @@ class AuthenticationService: ObservableObject {
     /// Clears network credentials
     func clearCredentials() {
         networkService.clearCredentials()
+        currentUser = nil
+        isAuthenticated = false
     }
     
     func fetchUserInfo() async throws {
+        let version = networkService.credentialVersion
         debugLog("AuthenticationService: Fetching user info from server")
         let user: User = try await networkService.makeRequest(
             endpoint: "/api/users/me",
             responseType: User.self
         )
         
+        guard version == networkService.credentialVersion else { throw CancellationError() }
         let owner = Owner(
             id: user.id,
             email: user.email,
-            name: user.name,
+            name: user.name ?? user.email,
             profileImagePath: user.profileImagePath,
             profileChangedAt: user.profileChangedAt,
             avatarColor: user.avatarColor
@@ -253,40 +182,4 @@ class AuthenticationService: ObservableObject {
         self.currentUser = owner
     }
     
-    /// Validates the current authentication token by fetching user info
-    /// Automatically logs out if token is invalid, but preserves state for network/server errors
-    private func validateTokenIfNeeded() {
-        guard isAuthenticated && !networkService.baseURL.isEmpty else { 
-            debugLog("AuthenticationService: Skipping token validation - not authenticated or no baseURL")
-            return 
-        }
-        
-        Task { @MainActor in
-            do {
-                try await fetchUserInfo()
-                debugLog("AuthenticationService: Token validation successful")
-            } catch let error as ImmichError {
-                debugLog("AuthenticationService: Token validation failed with ImmichError: \(error)")
-                
-                if error.shouldLogout {
-                    // Authentication errors (401/403) - logout and clear data
-                    debugLog("AuthenticationService: Logging out user due to authentication error: \(error)")
-                    self.signOut()
-                    if let bundleID = Bundle.main.bundleIdentifier {
-                        debugLog("removing all shared data")
-                        UserDefaults.standard.removePersistentDomain(forName: bundleID)
-                        UserDefaults.standard.removePersistentDomain(forName: AppConstants.appGroupIdentifier)
-                        UserDefaults.standard.synchronize()
-                    }
-                } else {
-                    // Server/network errors - preserve authentication state
-                    // User will see error messages but won't be logged out
-                    debugLog("AuthenticationService: Preserving authentication state despite error: \(error)")
-                }
-            } catch {
-                // Unexpected errors - handle conservatively by preserving auth state
-                debugLog("AuthenticationService: Token validation failed with unexpected error: \(error)")
-            }
-        }
-    }
 } 

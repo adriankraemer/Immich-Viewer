@@ -81,30 +81,18 @@ class MapService: ObservableObject {
     /// Used as fallback when map markers endpoint is not available
     private func fetchMarkersFromMetadataSearch() async throws -> [MapMarker] {
         var allMarkers: [MapMarker] = []
-        var page = 1
+        var cursor: String?
         let pageSize = 1000
         
         // Limit to first few pages for initial fast load
         // More data will be loaded on-demand when zooming
         let maxInitialPages = 5
         
-        while page <= maxInitialPages {
-            let searchRequest: [String: Any] = [
-                "page": page,
-                "size": pageSize,
-                "withExif": true,
-                "order": "desc"
-            ]
-            
-            let result: SearchResponse = try await networkService.makeRequest(
-                endpoint: "/api/search/metadata",
-                method: .POST,
-                body: searchRequest,
-                responseType: SearchResponse.self
-            )
+        for _ in 0..<maxInitialPages {
+            let result = try await networkService.searchMetadata(cursor: cursor, limit: pageSize)
             
             // Convert assets to lightweight markers
-            let markers = result.assets.items.compactMap { asset -> MapMarker? in
+            let markers = result.assets.compactMap { asset -> MapMarker? in
                 guard let exifInfo = asset.exifInfo,
                       let latitude = exifInfo.latitude,
                       let longitude = exifInfo.longitude,
@@ -125,12 +113,8 @@ class MapService: ObservableObject {
             
             allMarkers.append(contentsOf: markers)
             
-            // Check if there are more pages
-            if result.assets.nextPage == nil || result.assets.items.isEmpty {
-                break
-            }
-            
-            page += 1
+            cursor = result.nextCursor
+            if cursor == nil { break }
         }
         
         debugLog("MapService: Converted \(allMarkers.count) assets to markers from metadata search")
@@ -144,8 +128,6 @@ class MapService: ObservableObject {
     func fetchAssetsById(ids: [String]) async throws -> [ImmichAsset] {
         guard !ids.isEmpty else { return [] }
         
-        // Batch fetch assets by ID
-        // Immich may have a bulk fetch endpoint, otherwise we search
         var assets: [ImmichAsset] = []
         
         // Fetch in batches to avoid overwhelming the server
@@ -154,23 +136,10 @@ class MapService: ObservableObject {
             let batchEnd = min(batchStart + batchSize, ids.count)
             let batchIds = Array(ids[batchStart..<batchEnd])
             
-            let searchRequest: [String: Any] = [
-                "id": ["in": batchIds],
-                "withExif": true
-            ]
-            
-            do {
-                let result: SearchResponse = try await networkService.makeRequest(
-                    endpoint: "/api/search/metadata",
-                    method: .POST,
-                    body: searchRequest,
-                    responseType: SearchResponse.self
-                )
-                assets.append(contentsOf: result.assets.items)
-            } catch {
-                debugLog("MapService: Failed to fetch batch of assets: \(error)")
-                // Continue with other batches
-            }
+            let result = try await networkService.searchMetadata(
+                filter: AssetFilter.matchingIds(batchIds), limit: batchIds.count
+            )
+            assets.append(contentsOf: result.assets)
         }
         
         return assets
@@ -181,22 +150,10 @@ class MapService: ObservableObject {
     func fetchAssetsInRegion(_ region: MKCoordinateRegion, limit: Int = 500) async throws -> [ImmichAsset] {
         let bounds = calculateBounds(for: region)
         
-        let searchRequest: [String: Any] = [
-            "page": 1,
-            "size": limit,
-            "withExif": true,
-            "order": "desc"
-        ]
-        
-        let result: SearchResponse = try await networkService.makeRequest(
-            endpoint: "/api/search/metadata",
-            method: .POST,
-            body: searchRequest,
-            responseType: SearchResponse.self
-        )
+        let result = try await networkService.searchMetadata(limit: limit)
         
         // Filter to assets within the region
-        let assetsInRegion = result.assets.items.filter { asset in
+        let assetsInRegion = result.assets.filter { asset in
             guard let exifInfo = asset.exifInfo,
                   let latitude = exifInfo.latitude,
                   let longitude = exifInfo.longitude else {
@@ -218,26 +175,12 @@ class MapService: ObservableObject {
     /// This is the original heavy-weight method - use fetchMapMarkers() for faster initial load
     func fetchGeodata() async throws -> [ImmichAsset] {
         var allAssets: [ImmichAsset] = []
-        var page = 1
-        let pageSize = 1000 // Large page size to minimize requests
-        
-        while true {
-            let searchRequest: [String: Any] = [
-                "page": page,
-                "size": pageSize,
-                "withExif": true,
-                "order": "desc"
-            ]
-            
-            let result: SearchResponse = try await networkService.makeRequest(
-                endpoint: "/api/search/metadata",
-                method: .POST,
-                body: searchRequest,
-                responseType: SearchResponse.self
-            )
+        var cursor: String?
+        repeat {
+            let result = try await networkService.searchMetadata(cursor: cursor, limit: 1000)
             
             // Filter assets that have latitude and longitude in EXIF
-            let assetsWithLocation = result.assets.items.filter { asset in
+            let assetsWithLocation = result.assets.filter { asset in
                 guard let exifInfo = asset.exifInfo,
                       let latitude = exifInfo.latitude,
                       let longitude = exifInfo.longitude else {
@@ -249,13 +192,8 @@ class MapService: ObservableObject {
             
             allAssets.append(contentsOf: assetsWithLocation)
             
-            // Check if there are more pages
-            if result.assets.nextPage == nil || result.assets.items.isEmpty {
-                break
-            }
-            
-            page += 1
-        }
+            cursor = result.nextCursor
+        } while cursor != nil
         
         return allAssets
     }

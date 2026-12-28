@@ -5787,6 +5787,28 @@
         }
       }
     },
+    "Session or API key rejected. Please sign in again." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sitzung oder API-Schlüssel abgelehnt. Bitte melde dich erneut an."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se rechazó la sesión o la clave de API. Vuelve a iniciar sesión."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Session ou clé API refusée. Veuillez vous reconnecter."
+          }
+        }
+      }
+    },
     "Sign in to continue" : {
       "localizations" : {
         "de" : {

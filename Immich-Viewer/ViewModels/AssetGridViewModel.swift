@@ -30,7 +30,7 @@ class AssetGridViewModel: ObservableObject {
     let exploreService: ExploreService?
     
     // MARK: - Internal State
-    private var nextPage: String?
+    private var nextCursor: String?
     private var loadMoreTask: Task<Void, Never>?
     
     // MARK: - Callbacks
@@ -105,17 +105,17 @@ class AssetGridViewModel: ObservableObject {
         
         isLoading = true
         errorMessage = nil
-        nextPage = nil
+        nextCursor = nil
         hasMoreAssets = true
         
         Task {
             do {
-                let searchResult = try await assetProvider.fetchAssets(page: 1, limit: 30)
+                let searchResult = try await assetProvider.fetchAssets(cursor: nil, limit: 30)
                 
                 self.assets = searchResult.assets
-                self.nextPage = searchResult.nextPage
+                self.nextCursor = searchResult.nextCursor
                 self.isLoading = false
-                self.hasMoreAssets = searchResult.nextPage != nil
+                self.hasMoreAssets = searchResult.nextCursor != nil
                 
                 // Notify parent view about loaded assets
                 onAssetsLoaded?(searchResult.assets)
@@ -213,19 +213,18 @@ class AssetGridViewModel: ObservableObject {
     // MARK: - Private Methods
     
     private func loadMoreAssets() async {
-        guard hasMoreAssets && nextPage != nil else {
+        guard hasMoreAssets, let cursor = nextCursor else {
             isLoadingMore = false
             return
         }
         
         do {
-            let pageNumber = extractPageFromNextPage(nextPage!)
-            let searchResult = try await assetProvider.fetchAssets(page: pageNumber, limit: 30)
+            let searchResult = try await assetProvider.fetchAssets(cursor: cursor, limit: 30)
             
             if !searchResult.assets.isEmpty {
                 self.assets.append(contentsOf: searchResult.assets)
-                self.nextPage = searchResult.nextPage
-                self.hasMoreAssets = searchResult.nextPage != nil
+                self.nextCursor = searchResult.nextCursor
+                self.hasMoreAssets = searchResult.nextCursor != nil
             } else {
                 self.hasMoreAssets = false
             }
@@ -237,25 +236,6 @@ class AssetGridViewModel: ObservableObject {
             debugLog("AssetGridViewModel: Failed to load more assets: \(error)")
             self.isLoadingMore = false
         }
-    }
-    
-    private func extractPageFromNextPage(_ nextPageString: String) -> Int {
-        // Try direct integer parsing first
-        if let pageNumber = Int(nextPageString) {
-            return pageNumber
-        }
-        
-        // Try to extract from URL parameters
-        if nextPageString.contains("page="),
-           let url = URL(string: nextPageString),
-           let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
-           let pageParam = components.queryItems?.first(where: { $0.name == "page" }),
-           let pageNumber = Int(pageParam.value ?? "2") {
-            return pageNumber
-        }
-        
-        // Default fallback - calculate based on current assets count
-        return (assets.count / 100) + 2
     }
 }
 

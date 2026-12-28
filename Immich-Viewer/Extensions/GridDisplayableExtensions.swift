@@ -13,8 +13,8 @@ extension ImmichAlbum: GridDisplayable {
     var isShared: Bool? { shared }
     var sharingText: String? { 
         // Show owner name for shared albums
-        if shared {
-            return albumOwner?.name
+        if shared, let owner = albumOwner {
+            return owner.name ?? owner.email
         }
         return nil
     }
@@ -27,7 +27,7 @@ extension ImmichAlbum: GridDisplayable {
 /// Makes people displayable in shared grid views
 /// Uses person's color for visual distinction
 extension Person: GridDisplayable {
-    var primaryTitle: String { name.isEmpty ? "Unknown Person" : name }
+    var primaryTitle: String { name.isEmpty ? String(localized: "Unknown Person") : name }
     var secondaryTitle: String? { nil }
     var description: String? { nil }
     var thumbnailId: String? { id }

@@ -67,7 +67,7 @@ class PeopleThumbnailProvider: ThumbnailProvider {
         }
         
         do {
-            let searchResult = try await assetService.fetchAssets(page: 1, limit: 1, personId: person.id)
+            let searchResult = try await assetService.fetchAssets(limit: 1, personId: person.id)
             guard let asset = searchResult.assets.first(where: { $0.type == .image }) else { return [] }
             
             let thumbnail = try await thumbnailCache.getThumbnail(for: asset.id, size: "thumbnail") {
@@ -97,7 +97,7 @@ class TagThumbnailProvider: ThumbnailProvider {
         guard let tag = item as? Tag else { return [] }
         
         do {
-            let searchResult = try await assetService.fetchAssets(page: 1, limit: 1, tagId: tag.id)
+            let searchResult = try await assetService.fetchAssets(limit: 1, tagId: tag.id)
             guard let asset = searchResult.assets.first(where: { $0.type == .image }) else { return [] }
             
             let thumbnail = try await thumbnailCache.getThumbnail(for: asset.id, size: "thumbnail") {
@@ -127,7 +127,7 @@ class FolderThumbnailProvider: ThumbnailProvider {
         guard let folder = item as? ImmichFolder else { return [] }
         
         do {
-            let searchResult = try await assetService.fetchAssets(page: 1, limit: 1, folderPath: folder.path)
+            let searchResult = try await assetService.fetchAssets(limit: 1, folderPath: folder.path)
             guard let asset = searchResult.assets.first(where: { $0.type == .image }) else { return [] }
             
             let thumbnail = try await thumbnailCache.getThumbnail(for: asset.id, size: "thumbnail") {

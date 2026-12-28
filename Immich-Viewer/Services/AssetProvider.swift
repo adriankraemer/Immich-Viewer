@@ -44,8 +44,16 @@ struct AssetProviderFactory {
 /// Protocol for fetching assets with pagination and random selection
 /// Different implementations handle different data sources (albums, search, etc.)
 protocol AssetProvider {
-    func fetchAssets(page: Int, limit: Int) async throws -> SearchResult
+    func fetchAssets(cursor: String?, limit: Int) async throws -> SearchResult
     func fetchRandomAssets(limit: Int) async throws -> SearchResult
+}
+
+// Cached collections use an offset as their own cursor. Server cursors are never parsed.
+private func localRange(cursor: String?, limit: Int, count: Int) throws -> Range<Int> {
+    guard let start = Int(cursor ?? "0"), (0...count).contains(start) else {
+        throw ImmichError.invalidResponse
+    }
+    return start..<(start + min(max(limit, 1), count - start))
 }
 
 /// Asset provider for album assets with client-side pagination and caching
@@ -80,24 +88,18 @@ class AlbumAssetProvider: AssetProvider {
 
     /// Loads album assets, using cache if available
     /// Pages through search/metadata filtered by album and caches the full list.
-    /// (Immich v3 removed the assets array from album responses; this works on v2 and v3.)
     private func loadAlbumAssets() async throws -> [ImmichAsset] {
         if let cachedAssets {
             return cachedAssets
         }
 
         var allAssets: [ImmichAsset] = []
-        var page = 1
-        let pageSize = 500
-
-        while true {
-            let result = try await assetService.fetchAssets(page: page, limit: pageSize, albumId: albumId)
+        var cursor: String?
+        repeat {
+            let result = try await assetService.fetchAssets(cursor: cursor, limit: 500, albumId: albumId)
             allAssets.append(contentsOf: result.assets)
-            if result.nextPage == nil || result.assets.isEmpty {
-                break
-            }
-            page += 1
-        }
+            cursor = result.nextCursor
+        } while cursor != nil
 
         cachedAssets = allAssets
         return allAssets
@@ -105,49 +107,26 @@ class AlbumAssetProvider: AssetProvider {
     
     /// Fetches a page of assets from the album with client-side pagination
     /// Sorts assets before paginating to ensure consistent ordering
-    func fetchAssets(page: Int, limit: Int) async throws -> SearchResult {
+    func fetchAssets(cursor: String?, limit: Int) async throws -> SearchResult {
         let assets = try await loadAlbumAssets()
         let sortedAssets = sortAssets(assets)
-        guard !assets.isEmpty else {
-            return SearchResult(assets: [], total: 0, nextPage: nil)
-        }
-
-        // Calculate pagination indices
-        let pageSize = max(limit, 1)
-        let startIndex = max((page - 1) * pageSize, 0)
-        let endIndex = min(startIndex + pageSize, sortedAssets.count)
-
-        let pageAssets: [ImmichAsset]
-        if startIndex < endIndex {
-            pageAssets = Array(sortedAssets[startIndex..<endIndex])
-        } else {
-            pageAssets = []
-        }
-
-        // Determine if there's a next page
-        let nextPage: String? = endIndex < sortedAssets.count ? String(page + 1) : nil
-
+        let range = try localRange(cursor: cursor, limit: limit, count: sortedAssets.count)
         return SearchResult(
-            assets: pageAssets,
-            total: sortedAssets.count,
-            nextPage: nextPage
+            assets: Array(sortedAssets[range]),
+            nextCursor: range.upperBound < sortedAssets.count ? String(range.upperBound) : nil
         )
     }
     
     func fetchRandomAssets(limit: Int) async throws -> SearchResult {
         let assets = try await loadAlbumAssets()
         guard !assets.isEmpty else {
-            return SearchResult(assets: [], total: 0, nextPage: nil)
+            return SearchResult(assets: [], nextCursor: nil)
         }
 
         let sampleCount = min(limit, assets.count)
         let shuffledAssets = Array(assets.shuffled().prefix(sampleCount))
 
-        return SearchResult(
-            assets: shuffledAssets,
-            total: assets.count,
-            nextPage: nil
-        )
+        return SearchResult(assets: shuffledAssets, nextCursor: nil)
     }
     
     private func sortAssets(_ assets: [ImmichAsset]) -> [ImmichAsset] {
@@ -249,41 +228,20 @@ class OnDemandCountryAssetProvider: AssetProvider {
     
     /// Fetches a page of assets with smart caching
     /// Only fetches asset details for IDs not already cached
-    func fetchAssets(page: Int, limit: Int) async throws -> SearchResult {
+    func fetchAssets(cursor: String?, limit: Int) async throws -> SearchResult {
         // First, get all asset IDs for this country (fast - uses map markers cache)
         let ids = try await getAssetIds()
         
-        guard !ids.isEmpty else {
-            return SearchResult(assets: [], total: 0, nextPage: nil)
-        }
-        
-        // Calculate pagination indices
-        let pageSize = max(limit, 1)
-        let startIndex = max((page - 1) * pageSize, 0)
-        let endIndex = min(startIndex + pageSize, ids.count)
-        
-        guard startIndex < ids.count else {
-            return SearchResult(assets: [], total: ids.count, nextPage: nil)
-        }
-        
-        let pageIds = Array(ids[startIndex..<endIndex])
+        let range = try localRange(cursor: cursor, limit: limit, count: ids.count)
+        let pageIds = ids[range]
         
         // Check which assets we already have cached vs need to fetch
-        var assetsToFetch: [String] = []
-        var cachedAssets: [ImmichAsset] = []
-        
-        for id in pageIds {
-            if let asset = fetchedAssets[id] {
-                cachedAssets.append(asset)
-            } else {
-                assetsToFetch.append(id)
-            }
-        }
+        let assetsToFetch = pageIds.filter { fetchedAssets[$0] == nil }
         
         // Fetch only missing assets to minimize API calls
         if !assetsToFetch.isEmpty {
-            let result = try await exploreService.fetchAssetsByIds(assetsToFetch, page: 1, limit: assetsToFetch.count)
-            for asset in result.assets {
+            let result = try await exploreService.fetchAssetsByIds(assetsToFetch)
+            for asset in result {
                 fetchedAssets[asset.id] = asset
             }
         }
@@ -299,13 +257,9 @@ class OnDemandCountryAssetProvider: AssetProvider {
         // Sort the page before returning
         let sortedAssets = sortAssets(pageAssets)
         
-        let hasMore = endIndex < ids.count
-        let nextPage: String? = hasMore ? String(page + 1) : nil
-        
         return SearchResult(
             assets: sortedAssets,
-            total: ids.count,
-            nextPage: nextPage
+            nextCursor: range.upperBound < ids.count ? String(range.upperBound) : nil
         )
     }
     
@@ -313,7 +267,7 @@ class OnDemandCountryAssetProvider: AssetProvider {
         let ids = try await getAssetIds()
         
         guard !ids.isEmpty else {
-            return SearchResult(assets: [], total: 0, nextPage: nil)
+            return SearchResult(assets: [], nextCursor: nil)
         }
         
         // Shuffle and take a sample of IDs
@@ -321,18 +275,14 @@ class OnDemandCountryAssetProvider: AssetProvider {
         let sampleIds = Array(ids.shuffled().prefix(sampleCount))
         
         // Fetch these specific assets
-        let result = try await exploreService.fetchAssetsByIds(sampleIds, page: 1, limit: sampleCount)
+        let result = try await exploreService.fetchAssetsByIds(sampleIds)
         
         // Cache them
-        for asset in result.assets {
+        for asset in result {
             fetchedAssets[asset.id] = asset
         }
         
-        return SearchResult(
-            assets: result.assets,
-            total: ids.count,
-            nextPage: nil
-        )
+        return SearchResult(assets: result, nextCursor: nil)
     }
     
     private func sortAssets(_ assets: [ImmichAsset]) -> [ImmichAsset] {
@@ -406,9 +356,9 @@ class GeneralAssetProvider: AssetProvider {
         self.folderPath = folderPath
     }
     
-    func fetchAssets(page: Int, limit: Int) async throws -> SearchResult {
+    func fetchAssets(cursor: String?, limit: Int) async throws -> SearchResult {
         return try await assetService.fetchAssets(
-            page: page,
+            cursor: cursor,
             limit: limit,
             albumId: nil,
             personId: personId,
@@ -422,10 +372,8 @@ class GeneralAssetProvider: AssetProvider {
     
     func fetchRandomAssets(limit: Int) async throws -> SearchResult {
         return try await assetService.fetchRandomAssets(
-            albumIds: nil,
-            personIds: personId != nil ? [personId!] : nil,
-            tagIds: tagId != nil ? [tagId!] : nil,
-            folderPath: folderPath,
+            filter: AssetFilter.timeline(personId: personId, tagId: tagId, city: city,
+                                         isFavorite: isFavorite, folderPath: folderPath),
             limit: limit
         )
     }

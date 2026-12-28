@@ -110,7 +110,7 @@ Your photos greet you right on your Apple TV home screen — before you even ope
 |-------------|---------|
 | **Apple TV** | 4th generation or newer (any recent Apple TV will work) |
 | **tvOS** | Version 15.0 or later |
-| **Immich Server** | Your self-hosted Immich server, accessible on your home network |
+| **Immich Server** | Immich v4, accessible from your Apple TV |
 
 ---
 

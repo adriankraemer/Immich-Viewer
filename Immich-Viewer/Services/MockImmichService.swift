@@ -34,21 +34,18 @@ class MockAssetService: AssetService {
         super.init(networkService: networkService)
     }
     
-     func fetchAssets(page: Int = 1, limit: Int? = 50, albumId: String? = nil, personId: String? = nil, tagId: String? = nil, isAllPhotos: Bool = false, isFavorite: Bool = false) async throws -> SearchResult {
+    override func fetchAssets(cursor: String? = nil, limit: Int? = nil, albumId: String? = nil, personId: String? = nil, tagId: String? = nil, city: String? = nil, isAllPhotos: Bool = false, isFavorite: Bool = false, folderPath: String? = nil) async throws -> SearchResult {
         // Generate different mock assets based on tagId for animation preview
         let baseId = tagId ?? "default"
         let mockAssets = (1...100).map { index in
             ImmichAsset(
                 id: "mock-asset-\(baseId)-\(index)",
-                deviceAssetId: "mock-device-\(index)",
-                deviceId: "mock-device",
                 ownerId: "mock-owner",
                 libraryId: nil,
                 type: .image,
                 originalPath: "/mock/path\(index)",
                 originalFileName: "mock\(index).jpg",
                 originalMimeType: "image/jpeg",
-                resized: false,
                 thumbhash: nil,
                 fileModifiedAt: "2023-01-\(String(format: "%02d", index))",
                 fileCreatedAt: "2023-01-\(String(format: "%02d", index))",
@@ -63,17 +60,13 @@ class MockAssetService: AssetService {
                 hasMetadata: false,
                 livePhotoVideoId: nil,
                 people: [],
-                visibility: "public",
+                visibility: "timeline",
                 duplicateId: nil,
                 exifInfo: nil
             )
         }
         
-        return SearchResult(
-            assets: mockAssets,
-            total: mockAssets.count,
-            nextPage: nil
-        )
+        return SearchResult(assets: mockAssets, nextCursor: nil)
     }
     
     override func loadImage(assetId: String, size: String = "thumbnail") async throws -> UIImage? {
@@ -106,6 +99,8 @@ class MockAlbumService: AlbumService {
     
     override func fetchAlbums() async throws -> [ImmichAlbum] {
         // Return mock albums
+        let owner = Owner(id: "mock-owner", email: "mock@example.com", name: "Mock Owner",
+                          profileImagePath: nil, profileChangedAt: "2023-01-01", avatarColor: "primary")
         let mockAlbums = [
             ImmichAlbum(
                 id: "mock-album-1",
@@ -114,18 +109,8 @@ class MockAlbumService: AlbumService {
                 albumThumbnailAssetId: "mock-asset-1",
                 createdAt: "2023-01-01",
                 updatedAt: "2023-01-01",
-                albumUsers: [],
-                assets: [],
+                albumUsers: [AlbumUser(role: "owner", user: owner)],
                 assetCount: 5,
-                ownerId: "mock-owner",
-                owner: Owner(
-                    id: "mock-owner",
-                    email: "mock@example.com",
-                    name: "Mock Owner",
-                    profileImagePath: "",
-                    profileChangedAt: "2023-01-01",
-                    avatarColor: "primary"
-                ),
                 shared: false,
                 hasSharedLink: false,
                 isActivityEnabled: true,
@@ -141,18 +126,8 @@ class MockAlbumService: AlbumService {
                 albumThumbnailAssetId: "mock-asset-1",
                 createdAt: "2023-01-01",
                 updatedAt: "2023-01-01",
-                albumUsers: [],
-                assets: [],
+                albumUsers: [AlbumUser(role: "owner", user: owner)],
                 assetCount: 5,
-                ownerId: "mock-owner",
-                owner: Owner(
-                    id: "mock-owner",
-                    email: "mock@example.com",
-                    name: "Mock Owner",
-                    profileImagePath: "",
-                    profileChangedAt: "2023-01-01",
-                    avatarColor: "primary"
-                ),
                 shared: false,
                 hasSharedLink: false,
                 isActivityEnabled: true,

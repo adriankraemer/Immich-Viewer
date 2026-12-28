@@ -145,7 +145,7 @@ class AssetService: ObservableObject {
     }
 
     /// Returns the playback URL for a video asset (transcoded version if available)
-    /// The URL includes authentication and can be used directly with AVPlayer
+    /// The player supplies authentication separately via HTTP headers.
     func loadVideoURL(asset: ImmichAsset) async throws -> URL {
         guard asset.type == .video else { throw ImmichError.clientError(400) }
         let endpoint = "/api/assets/\(asset.id)/video/playback"

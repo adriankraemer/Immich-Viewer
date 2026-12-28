@@ -104,13 +104,15 @@ class ExploreService: ObservableObject {
         return markers
     }
     
-    /// Fetch all assets with location data (used for stats calculation)
+    /// Count countries on the timeline, matching the scope of location summaries.
     /// Note: This is a heavier operation than fetchLocationSummaries and should be used sparingly
     func fetchAllLocationAssets() async throws -> [ImmichAsset] {
         var allAssets: [ImmichAsset] = []
         var cursor: String?
         repeat {
-            let result = try await networkService.searchMetadata(cursor: cursor, limit: 1000)
+            let result = try await networkService.searchMetadata(
+                filter: AssetFilter.timeline(), cursor: cursor, limit: 1000
+            )
             
             // Filter assets that have country information in EXIF
             let assetsWithCountry = result.assets.filter { asset in
@@ -156,10 +158,7 @@ class ExploreService: ObservableObject {
     
     /// The country provider supplies one page of IDs at a time.
     func fetchAssetsByIds(_ ids: [String]) async throws -> [ImmichAsset] {
-        guard !ids.isEmpty else { return [] }
-        return try await networkService.searchMetadata(
-            filter: AssetFilter.matchingIds(ids), limit: ids.count, withPeople: true
-        ).assets
+        try await networkService.searchMarkerAssets(ids: ids, withPeople: true)
     }
     
     /// Invalidate the cache (e.g., on user switch)

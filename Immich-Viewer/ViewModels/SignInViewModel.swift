@@ -11,7 +11,7 @@ enum SignInMode {
 @MainActor
 class SignInViewModel: ObservableObject {
     // MARK: - Published Properties (Form State)
-    @Published var serverURL = "https://immich.app:2283"
+    @Published var serverURL = "https://demo.immich.app"
     @Published var email = ""
     @Published var password = ""
     @Published var apiKey = ""

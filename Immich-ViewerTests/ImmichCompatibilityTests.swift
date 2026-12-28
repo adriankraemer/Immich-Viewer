@@ -1,5 +1,7 @@
+import AVFoundation
 import Combine
 import Foundation
+import MapKit
 import Testing
 @testable import Immich_Viewer
 
@@ -52,12 +54,30 @@ final class ImmichStubProtocol: URLProtocol {
                  "profileChangedAt":"date","avatarColor":"blue","createdAt":"date","updatedAt":"date",
                  "isAdmin":false,"shouldChangePassword":false,"status":"active","oauthId":null}
                 """)
+        case "/api/search/random":
+            guard let body = requestBody(), body["size"] as? Int == 5,
+                  body["folderPath"] == nil, body["originalPath"] == nil, body["visibility"] == nil,
+                  let filter = body["filter"] as? [String: Any],
+                  (filter["visibility"] as? [String: String])?["eq"] == "timeline",
+                  (filter["city"] as? [String: String])?["eq"] == "Paris",
+                  (filter["isFavorite"] as? [String: Bool])?["eq"] == true,
+                  (filter["originalPath"] as? [String: String])?["startsWith"] == "/photos/2026/",
+                  (filter["personIds"] as? [String: [String]])?["any"] == ["person"],
+                  (filter["tagIds"] as? [String: [String]])?["any"] == ["tag"] else { return (400, "{}") }
+            return (200, "[]")
         case "/api/search/metadata", "/api/search/smart":
             guard let body = requestBody(), body["page"] == nil, body["order"] == nil,
                   body["visibility"] == nil, body["isVisible"] == nil,
                   let filter = body["filter"] as? [String: Any],
                   (filter["visibility"] as? [String: String])?["eq"] == "timeline" else { return (400, "{}") }
             if url.path == "/api/search/metadata", body["orderBy"] == nil { return (400, "{}") }
+            if url.host == "markers.test" {
+                guard body["id"] == nil, filter["id"] == nil,
+                      let branches = filter["or"] as? [[String: [String: String]]],
+                      branches.count == body["size"] as? Int, (1...100).contains(branches.count),
+                      branches.allSatisfy({ $0["id"]?["eq"] != nil }) else { return (400, "{}") }
+                if branches.first?["id"]?["eq"] == "failed" { return (503, "{}") }
+            }
             if let cursor = body["cursor"] as? String {
                 guard cursor == "c+A/=" else { return (400, "{}") }
                 return (200, #"{"assets":{"count":0,"nextCursor":null,"items":[]}}"#)
@@ -68,6 +88,7 @@ final class ImmichStubProtocol: URLProtocol {
                   "fileModifiedAt":"date","fileCreatedAt":"date","localDateTime":"date","updatedAt":"date",
                   "isFavorite":true,"isArchived":false,"isOffline":false,"isTrashed":false,"checksum":"abc",
                   "hasMetadata":true,"visibility":"timeline","duration":null,
+                  "exifInfo":{"latitude":48.86,"longitude":2.35,"country":"France"},
                   "people":[{"id":"face","name":null,"thumbnailPath":null,"isHidden":false}]
                 }]}}
                 """)
@@ -88,27 +109,44 @@ final class ImmichStubProtocol: URLProtocol {
 @Suite("Immich v4 API")
 @MainActor
 struct ImmichCompatibilityTests {
-    private func makeAccount(host: String = "viewer.test", token: String? = "key") throws -> (UserManager, NetworkService) {
+    private func makeAccount(host: String = "viewer.test", token: String? = "key",
+                             authType: SavedUser.AuthType = .apiKey) throws -> (UserManager, NetworkService) {
         let storage = MockUserStorage()
         let user = SavedUser(id: "viewer", email: "test@example.com", name: "Test",
-                             serverURL: "https://\(host)", authType: .apiKey)
+                             serverURL: "https://\(host)", authType: authType)
         try storage.saveUser(user)
         if let token { try storage.saveToken(token, forUserId: user.id) }
         let manager = UserManager(storage: storage, session: ImmichStubProtocol.session())
         return (manager, NetworkService(userManager: manager))
     }
 
-    @Test("Video duration is decoded in milliseconds without requiring people")
-    func videoDuration() throws {
+    private func videoFixture() throws -> ImmichAsset {
         let data = Data("""
             {"id":"video","ownerId":"id","type":"VIDEO","originalPath":"/a","originalFileName":"a.mp4",
              "fileModifiedAt":"date","fileCreatedAt":"date","localDateTime":"date","updatedAt":"date",
              "isFavorite":false,"isArchived":false,"isOffline":false,"isTrashed":false,"checksum":"abc",
              "hasMetadata":true,"visibility":"timeline","duration":90001}
             """.utf8)
-        let video = try JSONDecoder().decode(ImmichAsset.self, from: data)
+        return try JSONDecoder().decode(ImmichAsset.self, from: data)
+    }
+
+    @Test("Video duration is decoded in milliseconds without requiring people")
+    func videoDuration() throws {
+        let video = try videoFixture()
         #expect(video.duration == 90_001)
         #expect(video.people == nil)
+    }
+
+    @Test("AVPlayer gets credential-free playback and original URLs", arguments: [true, false])
+    func videoURLs(apiKey: Bool) async throws {
+        let (manager, network) = try makeAccount(token: apiKey ? "key" : "session", authType: apiKey ? .apiKey : .jwt)
+        let auth = AuthenticationService(networkService: network, userManager: manager)
+        let model = SimpleVideoPlayerViewModel(asset: try videoFixture(), assetService: AssetService(networkService: network),
+                                               authenticationService: auth)
+        let playback = try await model.makeVideoAsset(useOriginal: false)
+        let original = try await model.makeVideoAsset(useOriginal: true)
+        #expect(playback.url.absoluteString == "https://viewer.test/api/assets/video/video/playback")
+        #expect(original.url.absoluteString == "https://viewer.test/api/assets/video/original")
     }
 
     @Test("v4 metadata and smart search accept unnamed people and keep page tokens")
@@ -142,6 +180,44 @@ struct ImmichCompatibilityTests {
         #expect((filter["originalPath"] as? [String: String])?["startsWith"] == "/photos/2026/")
         let ids = AssetFilter.matchingIds(["a", "b"])["or"] as? [[String: [String: String]]]
         #expect(ids?.compactMap { $0["id"]?["eq"] } == ["a", "b"])
+    }
+
+    @Test("Random playback keeps all selected filters and exactly one folder boundary")
+    func randomPlayback() async throws {
+        let (_, network) = try makeAccount()
+        let provider = GeneralAssetProvider(assetService: AssetService(networkService: network),
+                                            personId: "person", tagId: "tag", city: "Paris",
+                                            isFavorite: true, folderPath: "/photos/2026/")
+        let result = try await provider.fetchRandomAssets(limit: 5)
+        #expect(result.nextCursor == nil)
+    }
+
+    @Test("Map fallback, region and location statistics only search the timeline")
+    func locationSearches() async throws {
+        let (_, network) = try makeAccount()
+        let map = MapService(networkService: network)
+        let explore = ExploreService(networkService: network)
+        let region = MKCoordinateRegion(center: .init(latitude: 48.86, longitude: 2.35),
+                                        span: .init(latitudeDelta: 1, longitudeDelta: 1))
+        // The stub returns 404 for /map/markers and rejects unscoped metadata requests.
+        #expect(try await map.fetchMapMarkers().map(\.id) == ["photo"])
+        #expect(try await map.fetchAssetsInRegion(region).map(\.id) == ["photo"])
+        #expect(try await map.fetchGeodata().map(\.id) == ["photo"])
+        #expect(try await explore.fetchAllLocationAssets().map(\.id) == ["photo"])
+    }
+
+    @Test("Marker details use timeline ID batches and propagate a failed second batch")
+    func markerDetails() async throws {
+        let (_, network) = try makeAccount(host: "markers.test")
+        let map = MapService(networkService: network)
+        let explore = ExploreService(networkService: network)
+        #expect(try await map.fetchAssetsById(ids: []).isEmpty)
+        #expect(try await explore.fetchAssetsByIds([]).isEmpty)
+        #expect(try await map.fetchAssetsById(ids: ["photo"]).first?.id == "photo")
+        #expect(try await explore.fetchAssetsByIds(["photo"]).first?.id == "photo")
+        let ids = (0..<100).map { String($0) } + ["failed"]
+        await #expect(throws: ImmichError.serverError(503)) { try await map.fetchAssetsById(ids: ids) }
+        await #expect(throws: ImmichError.serverError(503)) { try await explore.fetchAssetsByIds(ids) }
     }
 
     @Test("Favorites uses the matching total or hides it without losing the cover",

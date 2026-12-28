@@ -45,13 +45,31 @@ enum AssetFilter {
     }
 
     static func matchingIds(_ ids: [String]) -> [String: Any] {
-        ["or": ids.map { ["id": ["eq": $0]] }]
+        // A marker may have been archived since the map was cached.
+        var filter = timeline()
+        filter["or"] = ids.map { ["id": ["eq": $0]] }
+        return filter
     }
 }
 
 extension NetworkService {
+    /// Map and Explore share the marker endpoint's timeline scope. Propagate failed
+    /// batches so a partial result isn't mistaken for a complete page.
+    func searchMarkerAssets(ids: [String], withPeople: Bool = false) async throws -> [ImmichAsset] {
+        var assets: [ImmichAsset] = []
+        let batchSize = 100
+        for start in stride(from: 0, to: ids.count, by: batchSize) {
+            let batch = Array(ids[start...].prefix(batchSize))
+            let result = try await searchMetadata(
+                filter: AssetFilter.matchingIds(batch), limit: batch.count, withPeople: withPeople
+            )
+            assets.append(contentsOf: result.assets)
+        }
+        return assets
+    }
+
     /// Metadata cursors are opaque and are only valid for the same filters and ordering.
-    func searchMetadata(filter: [String: Any] = [:], cursor: String? = nil, limit: Int? = nil,
+    func searchMetadata(filter: [String: Any], cursor: String? = nil, limit: Int? = nil,
                         direction: String = "desc", withPeople: Bool = false) async throws -> SearchResult {
         var body: [String: Any] = [
             "filter": filter,

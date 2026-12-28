@@ -277,7 +277,7 @@ class ContentProvider: TVTopShelfContentProvider {
         
         debugLog("TopShelf: Decoding response...")
         let searchResponse = try JSONDecoder().decode(SimpleSearchResponse.self, from: data)
-        let allImageAssets = searchResponse.assets.items.filter { $0.type == "IMAGE" }
+        let allImageAssets = searchResponse.assets.items.filter(\.isTimelineImage)
       
         let landscapeAssets = allImageAssets.filter { $0.isLandscape }
        
@@ -334,7 +334,7 @@ class ContentProvider: TVTopShelfContentProvider {
         
         debugLog("TopShelf: Decoding random response...")
         let randomAssets = try JSONDecoder().decode([SimpleAsset].self, from: data)
-        let allImageAssets = randomAssets.filter { $0.type == "IMAGE" }
+        let allImageAssets = randomAssets.filter(\.isTimelineImage)
         debugLog("TopShelf: Found \(allImageAssets.count) total random image assets")
         
         let landscapeAssets = allImageAssets.filter { $0.isLandscape }
@@ -496,8 +496,12 @@ class ContentProvider: TVTopShelfContentProvider {
 struct SimpleAsset: Codable, Identifiable {
     let id: String
     let type: String
+    let visibility: String
     let originalFileName: String
     let exifInfo: SimpleExifInfo?
+
+    // Only timeline images may be displayed outside the app, even in a mixed response.
+    var isTimelineImage: Bool { type == "IMAGE" && visibility == "timeline" }
     
     var isLandscape: Bool {
         guard let exif = exifInfo,

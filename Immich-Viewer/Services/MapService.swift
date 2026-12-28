@@ -78,7 +78,7 @@ class MapService: ObservableObject {
     }
     
     /// Fetches markers by converting from metadata search results
-    /// Used as fallback when map markers endpoint is not available
+    /// Match the marker endpoint's timeline-only visibility when it is unavailable.
     private func fetchMarkersFromMetadataSearch() async throws -> [MapMarker] {
         var allMarkers: [MapMarker] = []
         var cursor: String?
@@ -89,7 +89,9 @@ class MapService: ObservableObject {
         let maxInitialPages = 5
         
         for _ in 0..<maxInitialPages {
-            let result = try await networkService.searchMetadata(cursor: cursor, limit: pageSize)
+            let result = try await networkService.searchMetadata(
+                filter: AssetFilter.timeline(), cursor: cursor, limit: pageSize
+            )
             
             // Convert assets to lightweight markers
             let markers = result.assets.compactMap { asset -> MapMarker? in
@@ -126,23 +128,7 @@ class MapService: ObservableObject {
     /// Fetches full asset data for specific asset IDs
     /// Used when user zooms in and needs detailed asset information
     func fetchAssetsById(ids: [String]) async throws -> [ImmichAsset] {
-        guard !ids.isEmpty else { return [] }
-        
-        var assets: [ImmichAsset] = []
-        
-        // Fetch in batches to avoid overwhelming the server
-        let batchSize = 100
-        for batchStart in stride(from: 0, to: ids.count, by: batchSize) {
-            let batchEnd = min(batchStart + batchSize, ids.count)
-            let batchIds = Array(ids[batchStart..<batchEnd])
-            
-            let result = try await networkService.searchMetadata(
-                filter: AssetFilter.matchingIds(batchIds), limit: batchIds.count
-            )
-            assets.append(contentsOf: result.assets)
-        }
-        
-        return assets
+        try await networkService.searchMarkerAssets(ids: ids)
     }
     
     /// Fetches assets within a specific geographic region
@@ -150,7 +136,7 @@ class MapService: ObservableObject {
     func fetchAssetsInRegion(_ region: MKCoordinateRegion, limit: Int = 500) async throws -> [ImmichAsset] {
         let bounds = calculateBounds(for: region)
         
-        let result = try await networkService.searchMetadata(limit: limit)
+        let result = try await networkService.searchMetadata(filter: AssetFilter.timeline(), limit: limit)
         
         // Filter to assets within the region
         let assetsInRegion = result.assets.filter { asset in
@@ -169,15 +155,14 @@ class MapService: ObservableObject {
         return assetsInRegion
     }
     
-    // MARK: - Legacy Full Data Fetch
-    
-    /// Fetches all assets with geolocation data (latitude and longitude)
-    /// This is the original heavy-weight method - use fetchMapMarkers() for faster initial load
+    /// Full map fallback: scan the timeline for assets with valid coordinates.
     func fetchGeodata() async throws -> [ImmichAsset] {
         var allAssets: [ImmichAsset] = []
         var cursor: String?
         repeat {
-            let result = try await networkService.searchMetadata(cursor: cursor, limit: 1000)
+            let result = try await networkService.searchMetadata(
+                filter: AssetFilter.timeline(), cursor: cursor, limit: 1000
+            )
             
             // Filter assets that have latitude and longitude in EXIF
             let assetsWithLocation = result.assets.filter { asset in

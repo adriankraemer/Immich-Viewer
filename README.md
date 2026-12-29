@@ -1,160 +1,93 @@
-# Immich for Apple TV
+# Immich Viewer for Apple TV
 
 <p align="center">
   <img src="Immich-Viewer/icon.svg" alt="Immich Viewer" width="200"/>
 </p>
 
-**Relive your favorite memories on the big screen.** Transform your Apple TV into a stunning digital photo frame that brings your self-hosted [Immich](https://immich.app) photo library to life in your living room.
+Browse photos and videos from your self-hosted [Immich](https://immich.app) library on Apple TV, or turn your TV into a digital photo frame with a slideshow.
 
----
+Immich Viewer is an independent open-source app, not affiliated with the Immich team.
 
-## 🎬 Get Started
-
-**Ready to see your photos on the big screen?**
-
-Download from the App Store:  
-https://apps.apple.com/us/app/immich-viewer/id6757225201
-
-Or try the latest features in beta:  
-[Join the TestFlight Beta](https://testflight.apple.com/join/7nGMT7cz)
-
----
-
-## ✨ Features
-
-### 📸 Browse Your Library
-
-| Feature | Description |
-|---------|-------------|
-| **Photos** | Scroll through all your memories in a beautiful grid that showcases every moment |
-| **Albums** | Jump straight to your vacation photos, family gatherings, or any collection you've created |
-| **People** | See all the photos of your loved ones, automatically grouped by face |
-| **Tags** | Find exactly what you're looking for using the tags you've added to organize your photos |
-| **Folders** | Browse your photos the way you organized them originally — your structure, your way |
-| **Favorites** | Instantly access the photos you've starred as your absolute favorites |
-
-### 🗺️ Explore & Discover
-
-| Feature | Description |
-|---------|-------------|
-| **World Map** | Travel back through your adventures on an interactive globe showing everywhere you've been |
-| **Places** | Relive your trips by exploring photos from specific continents, countries, and cities |
-| **Memories** | Rediscover what you were doing on this day in years past — a delightful trip down memory lane |
-| **Search** | Simply describe what you're looking for — "beach sunset" or "birthday cake" — and find it instantly |
-| **Statistics** | See your photo collection at a glance with totals and insights about your memories |
-
-### 🖼️ Slideshow — Your Digital Photo Frame
-
-Create the perfect ambiance in your home with a continuous slideshow of your memories. Whether you're hosting guests or relaxing with family, your TV becomes a window into your favorite moments:
-
-| Setting | What You Can Do |
-|---------|---------|
-| **Ken Burns Effect** | Add gentle, cinematic motion to your photos, or keep them perfectly still |
-| **Ambilight Background** | Let each photo's colors glow softly around the edges for a stunning effect |
-| **Reflections** | Add an elegant mirror reflection beneath your photos |
-| **Custom Backgrounds** | Choose the backdrop that matches your room's mood — from classic black to soft purple |
-| **Slide Timing** | Control how long you linger on each memory, from 3 seconds to 2 minutes |
-| **Shuffle Mode** | Keep things fresh with photos appearing in random order |
-| **Auto-Start** | Let the slideshow begin automatically when you're not actively browsing |
-| **Info Overlay** | See (or hide) when and where each photo was taken, plus the current time |
-| **Clock Format** | Display time in your preferred 12-hour or 24-hour format |
-
-**Tip:** Press Play/Pause on your remote to pause and admire a moment. Tap anywhere to exit and browse your library.
-
-### 🎥 Media Playback
-
-| Feature | Description |
-|---------|-------------|
-| **Crystal Clear Quality** | See every detail with full-resolution photos on your big screen |
-| **Video Support** | Watch your video memories with smooth, native playback |
-| **Professional Photo Formats** | Even if you shoot in RAW format with a professional camera, your photos display beautifully |
-| **Photo Information** | Swipe up to see when and where each photo was taken, plus camera settings if you're curious |
-| **Easy Navigation** | Simply swipe left or right to move between photos — it's that intuitive |
-
-### 👥 Multi-Account Support
-
-| Feature | Description |
-|---------|-------------|
-| **Multiple Users** | Everyone in your household can view their own photo library — just add their accounts |
-| **Easy Switching** | Switch between family members' libraries in seconds from Settings |
-| **Flexible Login** | Sign in with your regular email and password, or use an API key for advanced setups |
-
-### 🎨 Customization
-
-| Setting | What You Can Do |
-|---------|---------|
-| **Navigation Style** | Choose the layout that feels most comfortable — tabs at the top or a sidebar |
-| **Visible Tabs** | Simplify your view by hiding sections you don't use, like Albums, Tags, or Folders |
-| **Default Tab** | Start where you want — pick which view greets you when you open the app |
-| **Explore Mode** | Prefer browsing by location (Places) or by date (Memories)? You decide |
-| **Sort Order** | See your newest memories first, or start from the beginning with oldest first |
-| **Folder View** | Browse folders your way — as a grid, a tree structure, or a timeline |
-
-### 📺 Home Screen Integration
-
-Your photos greet you right on your Apple TV home screen — before you even open the app:
-
-| Setting | What You Can Do |
-|---------|---------|
-| **Display Style** | Show your photos in a fullscreen carousel or a compact grid |
-| **Image Selection** | Display your most recent photos or surprise yourself with random picks |
-| **Quick Access** | Tap any photo on your home screen to jump straight into the app |
-
-**Note:** For the best look on your TV, only landscape-oriented photos appear on the home screen.
-
----
+[Download on the App Store](https://apps.apple.com/us/app/immich-viewer/id6757225201) · [TestFlight beta](https://testflight.apple.com/join/7nGMT7cz) (when available)
 
 ## 📋 What You Need
 
-| What | Details |
-|-------------|---------|
-| **Apple TV** | 4th generation or newer (any recent Apple TV will work) |
-| **tvOS** | Version 15.0 or later |
-| **Immich Server** | Immich v4, accessible from your Apple TV |
-
----
+- An Apple TV running **tvOS 18.2 or later**.
+- An **Immich v4** server that your Apple TV can reach.
+- Your Immich email address and either your password or an API key for that account.
 
 ## 🚀 Quick Setup
 
-Getting started takes just a few minutes:
-
-1. **Install** the app from the App Store on your Apple TV
-2. **Open** the app and enter where your Immich server lives (usually something like `http://192.168.1.x:2283` or `https://photos.yourdomain.com`)
-3. **Sign in** with the same email and password you use on Immich (or an API key if you prefer)
-4. **Start exploring** — your entire photo library is now on your TV!
-
-> 💡 **Need help finding your server address?** It's the same URL you use to access Immich on your computer or phone.
-
----
+1. Install and open Immich Viewer on your Apple TV.
+2. Replace the demo address with your server's base URL, such as `https://photos.example.com`. Leave off `/api`. The app assumes HTTPS if you omit the scheme. For an HTTP-only local server, include `http://` and the port, for example `http://192.168.1.20:2283`.
+3. Enter your email address. Enter your password or select **Use API key instead** and enter your key.
+4. Sign in and open **Photos** to browse your timeline. Select a photo to open it full screen, or press **Play/Pause** in the grid to start a slideshow.
 
 ## 🎮 Using Your Remote
 
-The app works naturally with your Apple TV remote — if you can navigate Apple TV, you already know how to use this app:
+| Where | Action |
+|-------|--------|
+| Browsing | Move with the clickpad or touch surface. Click to select. Press Back or Menu to return. |
+| Photo grid | Press Play/Pause to start a slideshow. |
+| Slideshow | Press Play/Pause to pause or resume. Tap the touch surface to exit. |
+| Full-screen photo | Move left or right to change photos. Up toggles photo details; Down hides them. |
+| World Map | Press Play/Pause to zoom in. Hold the touch surface for one second to zoom out. |
 
-| What You Want to Do | How to Do It |
-|--------|--------|
-| **Browse around** | Swipe on the touchpad |
-| **Open something** | Click the touchpad |
-| **Go back** | Press the Menu button |
-| **Pause the slideshow** | Press Play/Pause |
-| **Stop the slideshow** | Tap the touchpad |
-| **See photo details** | Swipe up while viewing a photo |
-| **Hide photo details** | Swipe down |
-| **Zoom the map** | Play/Pause to zoom in, long press to zoom out |
+## 📸 Browse Your Library
 
----
+- **Photos** shows photos and videos from your Immich timeline, excluding items in the trash.
+- **Albums** includes personal and shared albums. Look here for **Favorites**.
+- **People** lets you browse by faces identified by Immich.
+- **Tags** and **Folders** let you browse by tag or original folder structure. Folders can appear as a grid, tree, or timeline.
+- **Search** uses your server's Smart Search feature. If it's enabled, try a description like “beach sunset” or “birthday cake”.
+
+**Missing a tab?** Open **Settings → Interface** to show or hide Albums, Tags, Folders, and World Map. Tags, Folders, and World Map are hidden by default. You can also choose your startup tab here.
+
+### Explore and Discover
+
+Under **Settings → Interface → Explore View**, choose what appears in **Explore**:
+
+- **Places** (default): choose a continent, then a country to open its photo grid.
+- **Memories**: see “On This Day” photos from previous years when Immich has memories for today's date.
+
+For an interactive view of photos with location data, enable **World Map**. For photo, video, people, and location counts, open **Settings → Statistics**.
+
+### Photos and Videos
+
+For full-screen viewing, the app requests the original photo. For recognized RAW formats, it first tries a preview generated by Immich. Photo details include the capture date, location, and camera settings when available. Videos play in the native Apple TV player.
+
+### Accounts and Sorting
+
+- **Settings → Account**: add and switch between Immich accounts.
+- **Settings → Sorting**: choose newest or oldest first for All Photos and, separately, for albums and collections. You can also sort the album list alphabetically or by date.
+
+## 🖼️ Slideshow
+
+Press **Play/Pause** in a photo grid to start a slideshow. Slideshows show photos, not videos. Open **Settings → Slideshow** to customize playback:
+
+| Setting | Options |
+|---------|---------|
+| Slideshow Interval | 3–15 seconds in one-second steps, then 30, 60, 90, or 120 seconds. The default is 8 seconds. |
+| Image Effects | Choose one: Fade, Movement, Reflections, or Pan and Zoom (Ken Burns). |
+| Background | Match the photo's colors with Ambilight or choose black, white, gray, blue, or purple. |
+| Shuffle Images | Play photos in random order. Albums identified as shared play in order. |
+| Hide Image Overlays | Turn this off to show the clock, photo date, and location when available. Choose a 12- or 24-hour clock. |
+| Auto-Start Slideshow | Off by default. Choose 1, 3, 5, 10, 15, 30, or 60 minutes of inactivity, then select All Photos or a specific album. |
+
+## 📺 Apple TV Home Screen
+
+In **Settings → Top Shelf**, choose **Off**, **Compact**, or **Fullscreen**. When enabled, Top Shelf shows up to 10 recent or random timeline photos. Select one to open the app.
+
+Top Shelf skips photos known to be portrait-oriented. Square photos and photos without recorded dimensions can appear.
 
 ## 📖 For Developers
 
-For technical architecture details, see [ARCHITECTURE.md](ARCHITECTURE.md).
-
----
+- [Architecture and data flow](ARCHITECTURE.md)
+- [Test setup, storage precautions, and coverage](Immich-ViewerTests/README.md)
 
 ## 📄 License
 
 GPL-3.0 — See [LICENSE](LICENSE) for details.
-
----
 
 ## 🙏 Acknowledgments
 

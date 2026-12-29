@@ -71,6 +71,29 @@ final class ImmichStubProtocol: URLProtocol {
         guard request.value(forHTTPHeaderField: "Authorization") == "Bearer session"
                 || request.value(forHTTPHeaderField: "x-api-key") == "key" else { return (401, "{}") }
         switch url.path {
+        case "/api/people":
+            let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
+            func value(_ name: String) -> String? { query?.first { $0.name == name }?.value }
+            guard value("size") == "100", value("withHidden") == (url.host == "stats.test" ? "true" : "false")
+            else { return (400, "{}") }
+            let first = (1...100).map { #"{"id":"\#($0)","isHidden":false}"# }.joined(separator: ",")
+            switch value("page") {
+            case "1":
+                let flag = url.host == "implicit.test" ? "" : #","hasNextPage":true"#
+                return (200, #"{"people":[\#(first)]\#(flag)}"#)
+            case "2" where url.host == "repeat.test":
+                return (200, #"{"people":[\#(first)],"hasNextPage":true}"#)
+            case "2" where url.host == "failed.test":
+                return (503, "{}")
+            case "2":
+                return (200, """
+                    {"people":[{"id":"100","isHidden":false},{"id":"101","isHidden":false},
+                               {"id":"102","isHidden":true}],"hasNextPage":true}
+                    """)
+            case "3":
+                return (200, #"{"people":[{"id":"103","isHidden":false}],"hasNextPage":false}"#)
+            default: return (400, "{}")
+            }
         case "/api/users/me":
             return (200, """
                 {"id":"id","email":"test@example.com","name":null,"profileImagePath":null,
@@ -163,6 +186,30 @@ struct ImmichCompatibilityTests {
              "hasMetadata":true,"visibility":"timeline","duration":90001}
             """.utf8)
         return try JSONDecoder().decode(ImmichAsset.self, from: data)
+    }
+
+    @Test("People follow page flags, preserve order and include hidden faces only for statistics",
+          arguments: ["viewer.test", "implicit.test", "stats.test"])
+    func peoplePagination(host: String) async throws {
+        let (_, network) = try makeAccount(host: host)
+        let service = PeopleService(networkService: network)
+        let people = host == "stats.test"
+            ? try await service.getAllPeople(withHidden: true)
+            : try await service.getAllPeople()
+        let expected = (1...103).filter { $0 != 102 || host == "stats.test" }
+        #expect(people.map(\.id) == expected.map { String($0) })
+    }
+
+    @Test("People reject repeated pages and propagate later failures")
+    func peoplePageErrors() async throws {
+        let (_, repeated) = try makeAccount(host: "repeat.test")
+        await #expect(throws: ImmichError.invalidResponse) {
+            try await PeopleService(networkService: repeated).getAllPeople()
+        }
+        let (_, failed) = try makeAccount(host: "failed.test")
+        await #expect(throws: ImmichError.serverError(503)) {
+            try await PeopleService(networkService: failed).getAllPeople()
+        }
     }
 
     @Test("Video duration is decoded in milliseconds without requiring people")

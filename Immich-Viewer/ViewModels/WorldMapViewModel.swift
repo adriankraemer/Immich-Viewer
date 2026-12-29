@@ -480,7 +480,6 @@ class WorldMapViewModel: ObservableObject {
         return ImmichAsset(
             id: id,
             ownerId: "",
-            libraryId: nil,
             type: .image,
             originalPath: "",
             originalFileName: "",

@@ -8,7 +8,6 @@ import SwiftUI
 struct ImmichAsset: Codable, Identifiable, Equatable {
     let id: String
     let ownerId: String
-    let libraryId: String?
     let type: AssetType
     let originalPath: String
     let originalFileName: String

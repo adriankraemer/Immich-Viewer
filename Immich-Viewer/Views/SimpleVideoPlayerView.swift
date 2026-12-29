@@ -144,7 +144,6 @@ struct NativeVideoPlayer: UIViewControllerRepresentable {
     let sampleAsset = ImmichAsset(
         id: "sample-video-1",
         ownerId: "owner-1",
-        libraryId: "library-1",
         type: .video,
         originalPath: "/sample/video.mp4",
         originalFileName: "video.mp4",

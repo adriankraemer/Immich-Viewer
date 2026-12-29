@@ -7,6 +7,7 @@ struct SignInView: View {
     // MARK: - Environment
     @Environment(\.dismiss) private var dismiss
     @FocusState private var focusedField: Field?
+    @State private var pendingFocus: Field?
     
     enum Field {
         case serverURL, email, password, apiKey, signInButton, apiKeyToggle
@@ -57,6 +58,12 @@ struct SignInView: View {
             }
         }
         .navigationViewStyle(StackNavigationViewStyle())
+        .onChange(of: focusedField) { _, field in
+            // tvOS restores focus to the field that opened the keyboard after Done.
+            guard field != nil, let pendingFocus else { return }
+            self.pendingFocus = nil
+            focusedField = pendingFocus
+        }
         .onAppear {
             // Set up dismiss callback
             viewModel.onDismiss = { dismiss() }
@@ -268,7 +275,7 @@ struct SignInView: View {
         isSecure: Bool,
         keyboardType: UIKeyboardType,
         field: Field,
-        nextField: Field?
+        nextField: Field
     ) -> some View {
         let isFocused = focusedField == field
         
@@ -287,7 +294,9 @@ struct SignInView: View {
                 if isSecure {
                     SecureField(placeholder, text: text)
                         .onSubmit {
-                            DispatchQueue.main.async {
+                            if focusedField == nil {
+                                pendingFocus = nextField
+                            } else {
                                 focusedField = nextField
                             }
                         }

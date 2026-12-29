@@ -16,12 +16,70 @@ final class Immich_ViewerUITests: XCTestCase {
     }
 
     @MainActor
-    func testExample() throws {
-        // UI tests must launch the application that they test.
+    func testPasswordSubmissionFocusesSignIn() {
+        let app = launchSignIn()
+        XCUIRemote.shared.press(.select)
+        submitKeyboard(app, action: "next")
+        enterEmail(app, useSuggestion: false)
+        submitKeyboard(app, text: "test-password", action: "done")
+        XCTAssertTrue(app.buttons["Sign In"].wait(for: \.hasFocus, toEqual: true, timeout: 3))
+    }
+
+    @MainActor
+    func testAPIKeySubmissionFromEmailFocusesSignIn() {
+        let app = launchSignIn()
+        let remote = XCUIRemote.shared
+        for _ in 0..<4 { remote.press(.down) }
+        XCTAssertTrue(app.buttons["Use API key instead"].hasFocus)
+        remote.press(.select)
+        for _ in 0..<3 { remote.press(.up) }
+        XCTAssertTrue(app.textFields.element(boundBy: 1).hasFocus)
+        remote.press(.select)
+        enterEmail(app, useSuggestion: true)
+        submitKeyboard(app, text: "test-key", action: "done")
+        XCTAssertTrue(app.buttons["Sign In"].wait(for: \.hasFocus, toEqual: true, timeout: 3))
+    }
+
+    @MainActor
+    private func launchSignIn() -> XCUIApplication {
         let app = XCUIApplication()
+        app.launchArguments += ["-AppleLanguages", "(en)"]
         app.launch()
 
-        // Use XCTAssert and related functions to verify your tests produce the correct results.
+        let server = app.textFields.element(boundBy: 0)
+        XCTAssertTrue(server.waitForExistence(timeout: 5))
+        XCTAssertTrue(server.hasFocus)
+        return app
+    }
+
+    @MainActor
+    private func enterEmail(_ app: XCUIApplication, useSuggestion: Bool) {
+        // tvOS offers recently entered email addresses before showing the keyboard.
+        let email = "test@example.com"
+        if app.cells.firstMatch.waitForExistence(timeout: 2) {
+            if useSuggestion && app.cells[email].exists && app.cells[email].hasFocus {
+                XCUIRemote.shared.press(.select)
+                return
+            }
+            // The last row opens the keyboard for a new address.
+            for _ in 1..<app.cells.count { XCUIRemote.shared.press(.down) }
+            XCUIRemote.shared.press(.select)
+        }
+        submitKeyboard(app, text: email, action: "next")
+    }
+
+    @MainActor
+    private func submitKeyboard(_ app: XCUIApplication, text: String = "", action: String) {
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 3))
+        if !text.isEmpty { app.typeText(text) }
+        let button = app.buttons[action]
+        XCTAssertTrue(button.waitForExistence(timeout: 3))
+        for _ in 0..<5 {
+            if button.hasFocus { break }
+            XCUIRemote.shared.press(.down)
+        }
+        XCTAssertTrue(button.hasFocus)
+        XCUIRemote.shared.press(.select)
     }
 
     @MainActor

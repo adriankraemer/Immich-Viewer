@@ -1,4 +1,5 @@
 import SwiftUI
+import TVServices
 
 /// Enumeration of all available tabs in the app
 enum TabName: Int, CaseIterable {
@@ -61,15 +62,12 @@ struct ContentView: View {
     @StateObject private var albumService: AlbumService
     @StateObject private var peopleService: PeopleService
     @StateObject private var tagService: TagService
-    @StateObject private var folderService: FolderService
-    @StateObject private var exploreService: ExploreService
-    @StateObject private var mapService: MapService
     @StateObject private var searchService: SearchService
-    @StateObject private var memoriesService: MemoriesService
+    @State private var library: LibrarySnapshot
+    @Environment(\.scenePhase) private var scenePhase
     // MARK: - Tab Management
     @State private var selectedTab = 0
-    /// UUID used to force refresh of all tabs when changed
-    @State private var refreshTrigger = UUID()
+    @State private var needsDefaultTab = true
     @AppStorage(UserDefaultsKeys.showTagsTab) private var showTagsTab = false
     @AppStorage(UserDefaultsKeys.showFoldersTab) private var showFoldersTab = false
     @AppStorage(UserDefaultsKeys.showAlbumsTab) private var showAlbumsTab = true
@@ -89,11 +87,8 @@ struct ContentView: View {
         _albumService = StateObject(wrappedValue: AlbumService(networkService: networkService))
         _peopleService = StateObject(wrappedValue: PeopleService(networkService: networkService))
         _tagService = StateObject(wrappedValue: TagService(networkService: networkService))
-        _folderService = StateObject(wrappedValue: FolderService(networkService: networkService))
-        _exploreService = StateObject(wrappedValue: ExploreService(networkService: networkService))
-        _mapService = StateObject(wrappedValue: MapService(networkService: networkService))
+        _library = State(initialValue: LibrarySnapshot(networkService: networkService))
         _searchService = StateObject(wrappedValue: SearchService(networkService: networkService))
-        _memoriesService = StateObject(wrappedValue: MemoriesService(networkService: networkService))
     }
     
     var body: some View {
@@ -153,7 +148,7 @@ struct ContentView: View {
                         }
 
                         if showFoldersTab {
-                            FoldersView(folderService: folderService, assetService: assetService, authService: authService)
+                            FoldersView(folderService: library.folders, assetService: assetService, authService: authService)
                                 .errorBoundary(context: "Folders Tab")
                                 .tabItem {
                                     Image(systemName: TabName.folders.iconName)
@@ -162,7 +157,7 @@ struct ContentView: View {
                                 .tag(TabName.folders.rawValue)
                         }
                         
-                        ExploreView(exploreService: exploreService, assetService: assetService, authService: authService, memoriesService: memoriesService)
+                        ExploreView(exploreService: library.explore, assetService: assetService, authService: authService, memoriesService: library.memories)
                             .errorBoundary(context: "Explore Tab")
                             .tabItem {
                                 Image(systemName: TabName.explore.iconName)
@@ -171,7 +166,7 @@ struct ContentView: View {
                             .tag(TabName.explore.rawValue)
                         
                         if showWorldMapTab {
-                            WorldMapView(mapService: mapService, assetService: assetService, authService: authService)
+                            WorldMapView(mapService: library.map, assetService: assetService, authService: authService)
                                 .errorBoundary(context: "WorldMap Tab")
                                 .tabItem {
                                     Image(systemName: TabName.worldMap.iconName)
@@ -202,7 +197,10 @@ struct ContentView: View {
                             .tag(TabName.settings.rawValue)
                     }
                     .onAppear {
-                        setDefaultTab()
+                        if needsDefaultTab {
+                            setDefaultTab()
+                            needsDefaultTab = false
+                        }
                         startInactivityTimer()
                     }
                     .onChange(of: selectedTab) { oldValue, newValue in
@@ -230,8 +228,8 @@ struct ContentView: View {
                             selectedTab = TabName.photos.rawValue
                         }
                     }
-                    /// Force refresh when refreshTrigger changes (used by refreshAllTabs notification)
-                    .id(refreshTrigger)
+                    // Discard grids, their album providers, and any presented slideshow queues together.
+                    .id(library.id)
                     // .accentColor(.blue)
                 }
             }
@@ -241,14 +239,28 @@ struct ContentView: View {
         .navigationViewStyle(StackNavigationViewStyle())
         .onChange(of: authService.isAuthenticated) { _, authenticated in
             if !authenticated {
+                needsDefaultTab = true
                 inactivityTimer?.invalidate()
                 inactivityTimer = nil
                 showingAutoSlideshow = false
+                refreshLibrary()
+            }
+        }
+        .onChange(of: scenePhase) { previous, current in
+            if current == .background {
+                inactivityTimer?.invalidate()
+                TVTopShelfContentProvider.topShelfContentDidChange()
+            } else if previous == .background && authService.isAuthenticated {
+                // Changes made on another device do not send this viewer a notification.
+                // Keep the selected tab and slideshow preferences on a normal resume.
+                lastInteractionDate = Date()
+                refreshLibrary()
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .refreshAllTabs)) { _ in
-            // Refresh all tabs by generating a new UUID (triggers view refresh via .id modifier)
-            refreshTrigger = UUID()
+            needsDefaultTab = true
+            showingAutoSlideshow = false
+            refreshLibrary()
             
             // Clear slideshow album selection on user switch (falls back to "All Photos")
             slideshowAlbumId = ""
@@ -295,7 +307,14 @@ struct ContentView: View {
                 isFavorite: false,
                 isAllPhotos: slideshowAlbumId.isEmpty
             )
+            .id(library.id)
         }
+    }
+
+    private func refreshLibrary() {
+        StatsCache.shared.clearCache()
+        library = LibrarySnapshot(networkService: networkService)
+        TVTopShelfContentProvider.topShelfContentDidChange()
     }
     
     // MARK: - Inactivity Timer Logic

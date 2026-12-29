@@ -41,7 +41,6 @@ struct AssetServiceTests {
             let asset = ImmichAsset(
                 id: "test-\(mimeType)",
                 ownerId: "owner-1",
-                libraryId: nil,
                 type: .image,
                 originalPath: "/path/to/image",
                 originalFileName: "image.raw",
@@ -83,7 +82,6 @@ struct AssetServiceTests {
             let asset = ImmichAsset(
                 id: "test-\(mimeType)",
                 ownerId: "owner-1",
-                libraryId: nil,
                 type: .image,
                 originalPath: "/path/to/image",
                 originalFileName: "image.jpg",
@@ -116,7 +114,6 @@ struct AssetServiceTests {
         let videoAsset = ImmichAsset(
             id: "video-1",
             ownerId: "owner-1",
-            libraryId: nil,
             type: .video,
             originalPath: "/path/to/video",
             originalFileName: "video.mp4",
@@ -149,7 +146,6 @@ struct AssetServiceTests {
         let asset1 = ImmichAsset(
             id: "asset-1",
             ownerId: "owner-1",
-            libraryId: nil,
             type: .image,
             originalPath: "/path/to/image",
             originalFileName: "image.jpg",
@@ -176,7 +172,6 @@ struct AssetServiceTests {
         let asset2 = ImmichAsset(
             id: "asset-1", // Same ID
             ownerId: "owner-2",
-            libraryId: nil,
             type: .video, // Different type
             originalPath: "/path/to/video",
             originalFileName: "video.mp4",
@@ -206,7 +201,6 @@ struct AssetServiceTests {
         let asset3 = ImmichAsset(
             id: "asset-2", // Different ID
             ownerId: "owner-1",
-            libraryId: nil,
             type: .image,
             originalPath: "/path/to/image",
             originalFileName: "image.jpg",
@@ -249,7 +243,6 @@ struct AssetServiceTests {
         let imageAsset = ImmichAsset(
             id: "image-1",
             ownerId: "owner-1",
-            libraryId: nil,
             type: .image,
             originalPath: "/path/to/image",
             originalFileName: "image.jpg",

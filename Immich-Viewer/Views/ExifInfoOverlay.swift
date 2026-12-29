@@ -110,7 +110,6 @@ struct ExifInfoOverlay: View {
     let sampleAsset = ImmichAsset(
         id: "sample-1",
         ownerId: "owner-1",
-        libraryId: "library-1",
         type: .image,
         originalPath: "/sample/path",
         originalFileName: "sample.jpg",

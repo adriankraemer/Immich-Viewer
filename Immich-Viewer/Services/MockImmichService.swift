@@ -41,7 +41,6 @@ class MockAssetService: AssetService {
             ImmichAsset(
                 id: "mock-asset-\(baseId)-\(index)",
                 ownerId: "mock-owner",
-                libraryId: nil,
                 type: .image,
                 originalPath: "/mock/path\(index)",
                 originalFileName: "mock\(index).jpg",
@@ -221,7 +220,7 @@ class MockPeopleService: PeopleService {
         super.init(networkService: networkService)
     }
     
-    override func getAllPeople(page: Int = 1, size: Int = 100, withHidden: Bool = false) async throws -> [Person] {
+    override func getAllPeople(withHidden: Bool = false) async throws -> [Person] {
         // Return mock people
         let mockPeople = [
             Person(

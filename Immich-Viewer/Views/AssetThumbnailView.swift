@@ -170,7 +170,6 @@ struct AssetThumbnailView: View {
     let mockAsset = ImmichAsset(
         id: "mock-id",
         ownerId: "mock-owner",
-        libraryId: nil,
         type: .video,
         originalPath: "/mock/path",
         originalFileName: "mock.jpg",

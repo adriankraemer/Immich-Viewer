@@ -458,7 +458,6 @@ struct MemorySlideshowView: View {
     let mockAsset = ImmichAsset(
         id: "mock-1",
         ownerId: "owner-1",
-        libraryId: nil,
         type: .image,
         originalPath: "/mock/path",
         originalFileName: "photo.jpg",

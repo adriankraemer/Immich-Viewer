@@ -4,7 +4,6 @@ class StatsService: ObservableObject {
     private let exploreService: ExploreService
     private let peopleService: PeopleService
     private let networkService: NetworkService
-    private let statsCache = StatsCache.shared
     
     init(exploreService: ExploreService, peopleService: PeopleService, networkService: NetworkService) {
         self.exploreService = exploreService
@@ -12,7 +11,9 @@ class StatsService: ObservableObject {
         self.networkService = networkService
     }
     
-    func getStats(forceRefresh: Bool = false) async throws -> StatsData {
+    @MainActor func getStats(forceRefresh: Bool = false) async throws -> StatsData {
+        let statsCache = StatsCache.shared
+        let generation = statsCache.generation
         // Check cache first unless force refresh
         if !forceRefresh, let cachedStats = statsCache.getCachedStats() {
             return cachedStats
@@ -31,7 +32,8 @@ class StatsService: ObservableObject {
         )
         
         // Cache the results
-        statsCache.cacheStats(stats)
+        guard statsCache.generation == generation else { throw CancellationError() }
+        statsCache.cacheStats(stats, for: generation)
         
         return stats
     }
@@ -65,28 +67,7 @@ class StatsService: ObservableObject {
     }
     
     private func fetchPeopleStats() async throws -> PeopleStatsData {
-        var allPeople: [Person] = []
-        var page = 1
-        let pageSize = 100
-        
-        // Fetch all people with pagination
-        while true {
-            let people = try await peopleService.getAllPeople(page: page, size: pageSize, withHidden: true)
-            
-            if people.isEmpty {
-                break
-            }
-            
-            allPeople.append(contentsOf: people)
-            
-            // If we got less than the page size, we've reached the end
-            if people.count < pageSize {
-                break
-            }
-            
-            page += 1
-        }
-        
+        let allPeople = try await peopleService.getAllPeople(withHidden: true)
         let totalPeople = allPeople.count
         let namedPeople = allPeople.filter { !$0.name.isEmpty && $0.name.lowercased() != "person" }.count
         let unnamedPeople = totalPeople - namedPeople

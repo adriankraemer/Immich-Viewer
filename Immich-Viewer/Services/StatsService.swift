@@ -4,7 +4,6 @@ class StatsService: ObservableObject {
     private let exploreService: ExploreService
     private let peopleService: PeopleService
     private let networkService: NetworkService
-    private let statsCache = StatsCache.shared
     
     init(exploreService: ExploreService, peopleService: PeopleService, networkService: NetworkService) {
         self.exploreService = exploreService
@@ -12,7 +11,9 @@ class StatsService: ObservableObject {
         self.networkService = networkService
     }
     
-    func getStats(forceRefresh: Bool = false) async throws -> StatsData {
+    @MainActor func getStats(forceRefresh: Bool = false) async throws -> StatsData {
+        let statsCache = StatsCache.shared
+        let generation = statsCache.generation
         // Check cache first unless force refresh
         if !forceRefresh, let cachedStats = statsCache.getCachedStats() {
             return cachedStats
@@ -31,7 +32,8 @@ class StatsService: ObservableObject {
         )
         
         // Cache the results
-        statsCache.cacheStats(stats)
+        guard statsCache.generation == generation else { throw CancellationError() }
+        statsCache.cacheStats(stats, for: generation)
         
         return stats
     }

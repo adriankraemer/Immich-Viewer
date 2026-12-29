@@ -108,6 +108,8 @@ class AlbumAssetProvider: AssetProvider {
     /// Fetches a page of assets from the album with client-side pagination
     /// Sorts assets before paginating to ensure consistent ordering
     func fetchAssets(cursor: String?, limit: Int) async throws -> SearchResult {
+        // Keep a stable snapshot only for the duration of this pagination run.
+        if cursor == nil { cachedAssets = nil }
         let assets = try await loadAlbumAssets()
         let sortedAssets = sortAssets(assets)
         let range = try localRange(cursor: cursor, limit: limit, count: sortedAssets.count)
@@ -229,7 +231,16 @@ class OnDemandCountryAssetProvider: AssetProvider {
     /// Fetches a page of assets with smart caching
     /// Only fetches asset details for IDs not already cached
     func fetchAssets(cursor: String?, limit: Int) async throws -> SearchResult {
-        // First, get all asset IDs for this country (fast - uses map markers cache)
+        if cursor == nil {
+            assetIds = nil
+            fetchedAssets.removeAll()
+        }
+        return try await SearchResult.visiblePage(cursor: cursor) { token in
+            try await fetchCountryPage(cursor: token, limit: limit)
+        }
+    }
+
+    private func fetchCountryPage(cursor: String?, limit: Int) async throws -> SearchResult {
         let ids = try await getAssetIds()
         
         let range = try localRange(cursor: cursor, limit: limit, count: ids.count)

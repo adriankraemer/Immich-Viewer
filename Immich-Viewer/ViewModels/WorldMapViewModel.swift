@@ -71,6 +71,8 @@ class WorldMapViewModel: ObservableObject {
     
     /// Cache of loaded assets by ID for detail views
     private var assetCache: [String: ImmichAsset] = [:]
+    /// A successful detail lookup may omit markers trashed since the map was loaded.
+    private var unavailableMarkerIds = Set<String>()
     
     /// All clusters with full data (populated progressively)
     private var allClusters: [PhotoCluster] = []
@@ -152,14 +154,7 @@ class WorldMapViewModel: ObservableObject {
             loadingProgress = "Clustering locations..."
             lightweightClusters = MapClusterer.clusterMarkers(markers, clusterRadius: minimumClusterRadius)
             
-            // Convert to PhotoClusters with placeholder assets for display
-            clusters = lightweightClusters.map { lightweight in
-                // Create minimal placeholder assets for initial display
-                let placeholderAssets = lightweight.markerIds.prefix(5).map { markerId in
-                    createPlaceholderAsset(id: markerId, cluster: lightweight)
-                }
-                return PhotoCluster(from: lightweight, assets: placeholderAssets)
-            }
+            clusters = lightweightClusters.compactMap(displayCluster)
             
             allClusters = clusters
             isOverviewMode = true
@@ -221,6 +216,9 @@ class WorldMapViewModel: ObservableObject {
     }
     
     func refresh() async {
+        detailLoadingTask?.cancel()
+        selectedCluster = nil
+        unavailableMarkerIds.removeAll()
         mapService.invalidateCache()
         assetCache.removeAll()
         loadedRegion = nil
@@ -360,21 +358,7 @@ class WorldMapViewModel: ObservableObject {
         // Re-cluster visible markers
         let visibleLightweightClusters = MapClusterer.clusterMarkers(visibleMarkers, clusterRadius: clusterRadius)
         
-        // Convert to PhotoClusters
-        clusters = visibleLightweightClusters.map { lightweight in
-            // Check cache for any loaded assets
-            let cachedAssets = lightweight.markerIds.compactMap { assetCache[$0] }
-            
-            if !cachedAssets.isEmpty {
-                return PhotoCluster(from: lightweight, assets: cachedAssets)
-            } else {
-                // Use placeholder assets
-                let placeholderAssets = lightweight.markerIds.prefix(5).map { markerId in
-                    createPlaceholderAsset(id: markerId, cluster: lightweight)
-                }
-                return PhotoCluster(from: lightweight, assets: placeholderAssets)
-            }
-        }
+        clusters = visibleLightweightClusters.compactMap(displayCluster)
         
         // Optionally load full asset details in background for zoomed-in views
         if region.span.latitudeDelta < 10.0 && region.span.longitudeDelta < 10.0 {
@@ -410,7 +394,7 @@ class WorldMapViewModel: ObservableObject {
         var idsToLoad: [String] = []
         for cluster in lightweightClusters {
             for markerId in cluster.markerIds {
-                if assetCache[markerId] == nil && !idsToLoad.contains(markerId) {
+                if assetCache[markerId] == nil && !unavailableMarkerIds.contains(markerId) && !idsToLoad.contains(markerId) {
                     idsToLoad.append(markerId)
                 }
             }
@@ -434,18 +418,15 @@ class WorldMapViewModel: ObservableObject {
                 assetCache[asset.id] = asset
             }
             
-            // Update clusters with loaded assets
-            clusters = lightweightClusters.map { lightweight in
-                let loadedAssets = lightweight.markerIds.compactMap { assetCache[$0] }
-                if !loadedAssets.isEmpty {
-                    return PhotoCluster(from: lightweight, assets: loadedAssets)
-                } else {
-                    let placeholderAssets = lightweight.markerIds.prefix(5).map { markerId in
-                        createPlaceholderAsset(id: markerId, cluster: lightweight)
-                    }
-                    return PhotoCluster(from: lightweight, assets: placeholderAssets)
+            let missing = limitedIds.filter { assetCache[$0] == nil }
+            if !missing.isEmpty {
+                unavailableMarkerIds.formUnion(missing)
+                allClusters = self.lightweightClusters.compactMap(displayCluster)
+                if selectedCluster?.assets.contains(where: { unavailableMarkerIds.contains($0.id) }) == true {
+                    selectedCluster = nil
                 }
             }
+            clusters = lightweightClusters.compactMap(displayCluster)
             
             loadingState = .ready
             
@@ -458,6 +439,16 @@ class WorldMapViewModel: ObservableObject {
         }
     }
     
+    private func displayCluster(_ cluster: LightweightCluster) -> PhotoCluster? {
+        var assets = cluster.markerIds.compactMap { assetCache[$0] }
+        if assets.isEmpty {
+            // Never recreate a thumbnail from an ID rejected by the timeline search.
+            assets = cluster.markerIds.lazy.filter { !self.unavailableMarkerIds.contains($0) }
+                .prefix(5).map { self.createPlaceholderAsset(id: $0, cluster: cluster) }
+        }
+        return assets.isEmpty ? nil : PhotoCluster(from: cluster, assets: assets)
+    }
+
     /// Creates a placeholder asset for initial display before full data is loaded
     private func createPlaceholderAsset(id: String, cluster: LightweightCluster) -> ImmichAsset {
         let exifInfo = ExifInfo(

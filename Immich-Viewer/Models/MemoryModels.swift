@@ -74,7 +74,9 @@ extension ImmichMemoryResponse {
     
     /// Converts the Immich API response to our internal Memory model
     func toMemory() -> Memory? {
-        guard let date = memoryDate else { return nil }
+        guard deletedAt == nil, let date = memoryDate else { return nil }
+        let visibleAssets = assets.filter(\.isOnTimeline)
+        guard !visibleAssets.isEmpty else { return nil }
         
         let currentYear = Calendar.current.component(.year, from: Date())
         let yearsAgo = currentYear - data.year
@@ -83,7 +85,7 @@ extension ImmichMemoryResponse {
             id: id,
             yearsAgo: yearsAgo,
             date: date,
-            assets: assets
+            assets: visibleAssets
         )
     }
 }

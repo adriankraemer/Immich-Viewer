@@ -143,6 +143,7 @@ class SlideshowViewModel: ObservableObject {
     
     // MARK: - Tasks & Timers
     private var loadAssetsTask: Task<Void, Never>?
+    private var queueTask: Task<Void, Never>?
     private var autoAdvanceTimer: Timer?
     
     // MARK: - Constants
@@ -213,7 +214,9 @@ class SlideshowViewModel: ObservableObject {
         loadAssetsTask = Task {
             await checkIfAlbumIsShared()
             await loadInitialAssets()
+            guard !Task.isCancelled else { return }
             await loadInitialImages()
+            guard !Task.isCancelled else { return }
             await showFirstImage()
         }
     }
@@ -222,6 +225,8 @@ class SlideshowViewModel: ObservableObject {
     func cleanup() {
         loadAssetsTask?.cancel()
         loadAssetsTask = nil
+        queueTask?.cancel()
+        queueTask = nil
         stopAutoAdvance()
         
         currentImageData = nil
@@ -257,7 +262,7 @@ class SlideshowViewModel: ObservableObject {
         
         // Wait for slide out to complete, then change image
         DispatchQueue.main.asyncAfter(deadline: .now() + slideAnimationDuration) { [weak self] in
-            guard let self = self else { return }
+            guard let self, self.loadAssetsTask != nil else { return }
             
             // Discard current image to free memory
             self.currentImageData = nil
@@ -276,7 +281,7 @@ class SlideshowViewModel: ObservableObject {
             self.startKenBurnsEffect()
             self.startAutoAdvance()
             
-            Task {
+            self.queueTask = Task {
                 await self.maintainImageQueue()
             }
             
@@ -366,6 +371,7 @@ class SlideshowViewModel: ObservableObject {
             if settings.enableShuffle && !isSharedAlbum {
                 // Shuffle mode: fetch random assets
                 let searchResult = try await assetProvider.fetchRandomAssets(limit: 100)
+                try Task.checkCancellation()
                 let imageAssets = searchResult.assets.filter { $0.type == .image }
                 assetQueue = imageAssets
                 hasMoreAssets = true // Always more random assets available
@@ -380,6 +386,7 @@ class SlideshowViewModel: ObservableObject {
                 for _ in 0..<100 {
                     try Task.checkCancellation()
                     let result = try await assetProvider.fetchAssets(cursor: cursor, limit: 100)
+                    try Task.checkCancellation()
                     let imageAssets = result.assets.filter { $0.type == .image }
 
                     // Retain the first playable page and its cursor if the target is missing.
@@ -434,6 +441,7 @@ class SlideshowViewModel: ObservableObject {
                 return
             }
             
+            try Task.checkCancellation()
             let imageData = SlideshowImageData(asset: asset, image: image)
             imageQueue.append(imageData)
             debugLog("SlideshowViewModel: Loaded image for asset \(asset.id) into queue")
@@ -454,7 +462,7 @@ class SlideshowViewModel: ObservableObject {
         startKenBurnsEffect()
         startAutoAdvance()
         
-        Task {
+        queueTask = Task {
             await maintainImageQueue()
         }
     }
@@ -497,6 +505,7 @@ class SlideshowViewModel: ObservableObject {
                 searchResult = try await assetProvider.fetchAssets(cursor: nextCursor, limit: 100)
             }
             
+            try Task.checkCancellation()
             let imageAssets = searchResult.assets.filter { $0.type == .image }
             assetQueue.append(contentsOf: imageAssets)
             nextCursor = searchResult.nextCursor

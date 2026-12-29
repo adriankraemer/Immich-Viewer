@@ -30,6 +30,8 @@ struct ImmichAsset: Codable, Identifiable, Equatable {
     let visibility: String
     let duplicateId: String?
     let exifInfo: ExifInfo? // Camera metadata (EXIF)
+
+    var isOnTimeline: Bool { visibility == "timeline" && !isTrashed }
     
     // Equatable conformance - compare by id since it should be unique
     static func == (lhs: ImmichAsset, rhs: ImmichAsset) -> Bool {

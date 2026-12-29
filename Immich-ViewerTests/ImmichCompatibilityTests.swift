@@ -3,6 +3,7 @@ import Combine
 import Foundation
 import MapKit
 import Testing
+import UIKit
 @testable import Immich_Viewer
 
 /// Route by request, not a shared mutable handler: Swift Testing runs tests concurrently.
@@ -36,6 +37,28 @@ final class ImmichStubProtocol: URLProtocol {
         return try? JSONSerialization.jsonObject(with: stream) as? [String: Any]
     }
 
+    // Check the serialized request: omitting `eq` isn't equivalent to sending null.
+    private func timelineBody() -> [String: Any]? {
+        guard let body = requestBody(), body["withDeleted"] == nil,
+              let filter = body["filter"] as? [String: Any],
+              (filter["visibility"] as? [String: String])?["eq"] == "timeline",
+              (filter["trashedAt"] as? [String: Any])?["eq"] is NSNull else { return nil }
+        return body
+    }
+
+    static func photo(_ id: String, trashed: Bool = false, visibility: String = "timeline") -> String {
+        """
+        {"id":"\(id)","ownerId":"id","type":"IMAGE","originalPath":"/a","originalFileName":"a.jpg",
+         "fileModifiedAt":"date","fileCreatedAt":"date","localDateTime":"date","updatedAt":"date",
+         "isFavorite":true,"isArchived":false,"isOffline":false,"isTrashed":\(trashed),"checksum":"abc",
+         "hasMetadata":true,"visibility":"\(visibility)","duration":null,
+         "exifInfo":{"latitude":48.86,"longitude":2.35,"country":"France"},
+         "people":[{"id":"face","name":null,"thumbnailPath":null,"isHidden":false}]}
+        """
+    }
+
+    static let mixed = "[\(photo("trash", trashed: true)),\(photo("archive", visibility: "archive")),\(photo("photo"))]"
+
     private func response(for url: URL) -> (Int, String) {
         guard !request.httpShouldHandleCookies else { return (400, "{}") }
         if url.path == "/api/auth/login" {
@@ -54,23 +77,32 @@ final class ImmichStubProtocol: URLProtocol {
                  "profileChangedAt":"date","avatarColor":"blue","createdAt":"date","updatedAt":"date",
                  "isAdmin":false,"shouldChangePassword":false,"status":"active","oauthId":null}
                 """)
+        case "/api/map/markers" where url.host == "country.test":
+            return (200, """
+                [{"id":"trash","lat":48.86,"lon":2.35,"country":"France"},
+                 {"id":"photo","lat":48.86,"lon":2.35,"country":"France"}]
+                """)
         case "/api/search/random":
-            guard let body = requestBody(), body["size"] as? Int == 5,
+            guard let body = timelineBody(), body["size"] as? Int == 5,
                   body["folderPath"] == nil, body["originalPath"] == nil, body["visibility"] == nil,
                   let filter = body["filter"] as? [String: Any],
-                  (filter["visibility"] as? [String: String])?["eq"] == "timeline",
                   (filter["city"] as? [String: String])?["eq"] == "Paris",
                   (filter["isFavorite"] as? [String: Bool])?["eq"] == true,
                   (filter["originalPath"] as? [String: String])?["startsWith"] == "/photos/2026/",
                   (filter["personIds"] as? [String: [String]])?["any"] == ["person"],
                   (filter["tagIds"] as? [String: [String]])?["any"] == ["tag"] else { return (400, "{}") }
-            return (200, "[]")
+            return (200, Self.mixed)
         case "/api/search/metadata", "/api/search/smart":
-            guard let body = requestBody(), body["page"] == nil, body["order"] == nil,
+            guard let body = timelineBody(), body["page"] == nil, body["order"] == nil,
                   body["visibility"] == nil, body["isVisible"] == nil,
-                  let filter = body["filter"] as? [String: Any],
-                  (filter["visibility"] as? [String: String])?["eq"] == "timeline" else { return (400, "{}") }
+                  let filter = body["filter"] as? [String: Any] else { return (400, "{}") }
             if url.path == "/api/search/metadata", body["orderBy"] == nil { return (400, "{}") }
+            if url.host == "country.test" {
+                guard let branches = filter["or"] as? [[String: [String: String]]],
+                      let id = branches.first?["id"]?["eq"] else { return (400, "{}") }
+                let item = Self.photo(id, trashed: id == "trash")
+                return (200, #"{"assets":{"items":[\#(item)],"nextCursor":null}}"#)
+            }
             if url.host == "markers.test" {
                 guard body["id"] == nil, filter["id"] == nil,
                       let branches = filter["or"] as? [[String: [String: String]]],
@@ -78,24 +110,27 @@ final class ImmichStubProtocol: URLProtocol {
                       branches.allSatisfy({ $0["id"]?["eq"] != nil }) else { return (400, "{}") }
                 if branches.first?["id"]?["eq"] == "failed" { return (503, "{}") }
             }
-            if let cursor = body["cursor"] as? String {
+            let cursor = body["cursor"] as? String
+            if url.host == "before.test" || url.host == "after.test" {
+                let previous = Self.photo("a", trashed: url.host == "after.test")
+                let items = "[\(previous),\(Self.photo("b")),\(Self.photo("c"))]"
+                return (200, #"{"assets":{"items":\#(items),"nextCursor":null}}"#)
+            }
+            if (url.host == "skipped.test" && cursor == nil) || url.host == "loop.test" {
+                let trash = Self.photo("trash", trashed: true)
+                return (200, #"{"assets":{"items":[\#(trash)],"nextCursor":"skip/+=="}}"#)
+            }
+            if url.host == "skipped.test", cursor == "skip/+==" {
+                return (200, #"{"assets":{"items":[\#(Self.photo("photo"))],"nextCursor":"c+A/="}}"#)
+            }
+            if let cursor {
                 guard cursor == "c+A/=" else { return (400, "{}") }
                 return (200, #"{"assets":{"count":0,"nextCursor":null,"items":[]}}"#)
             }
-            return (200, """
-                {"assets":{"count":1,"nextCursor":"c+A/=","items":[{
-                  "id":"photo","ownerId":"id","type":"IMAGE","originalPath":"/a","originalFileName":"a.jpg",
-                  "fileModifiedAt":"date","fileCreatedAt":"date","localDateTime":"date","updatedAt":"date",
-                  "isFavorite":true,"isArchived":false,"isOffline":false,"isTrashed":false,"checksum":"abc",
-                  "hasMetadata":true,"visibility":"timeline","duration":null,
-                  "exifInfo":{"latitude":48.86,"longitude":2.35,"country":"France"},
-                  "people":[{"id":"face","name":null,"thumbnailPath":null,"isHidden":false}]
-                }]}}
-                """)
+            return (200, #"{"assets":{"count":3,"nextCursor":"c+A/=","items":\#(Self.mixed)}}"#)
         case "/api/search/statistics":
-            guard let filter = requestBody()?["filter"] as? [String: Any],
-                  (filter["isFavorite"] as? [String: Bool])?["eq"] == true,
-                  (filter["visibility"] as? [String: String])?["eq"] == "timeline" else { return (400, "{}") }
+            guard let filter = timelineBody()?["filter"] as? [String: Any],
+                  (filter["isFavorite"] as? [String: Bool])?["eq"] == true else { return (400, "{}") }
             return url.host == "restricted.test" ? (403, "{}") : (200, #"{"total":412}"#)
         case "/api/invalid": return (200, "{}")
         case "/api/expired": return (401, "{}")
@@ -157,6 +192,7 @@ struct ImmichCompatibilityTests {
         let metadata = try await assetService.fetchAssets()
         let smart = try await searchService.searchAssets(query: "lake")
         for result in [metadata, smart] {
+            #expect(result.assets.map(\.id) == ["photo"])
             #expect(result.nextCursor == "c+A/=")
             let person = try #require(result.assets.first?.people?.first)
             #expect(person.name.isEmpty)
@@ -173,6 +209,8 @@ struct ImmichCompatibilityTests {
     func filters() {
         let filter = AssetFilter.timeline(albumId: "album", personId: "person", tagId: "tag",
                                           city: "Paris", isFavorite: true, folderPath: "/photos/2026")
+        #expect((filter["trashedAt"] as? [String: Any])?["eq"] is NSNull)
+        #expect((filter["isFavorite"] as? [String: Bool])?["eq"] == true)
         #expect((filter["albumIds"] as? [String: [String]])?["any"] == ["album"])
         #expect((filter["personIds"] as? [String: [String]])?["any"] == ["person"])
         #expect((filter["tagIds"] as? [String: [String]])?["any"] == ["tag"])
@@ -189,7 +227,79 @@ struct ImmichCompatibilityTests {
                                             personId: "person", tagId: "tag", city: "Paris",
                                             isFavorite: true, folderPath: "/photos/2026/")
         let result = try await provider.fetchRandomAssets(limit: 5)
+        #expect(result.assets.map(\.id) == ["photo"])
         #expect(result.nextCursor == nil)
+    }
+
+    @Test("Trash-only pages do not hide valid later results or single-item covers")
+    func skipsTrashOnlyPages() async throws {
+        let (_, network) = try makeAccount(host: "skipped.test")
+        let service = AssetService(networkService: network)
+        let metadata = try await service.fetchAssets(limit: 1)
+        let smart = try await SearchService(networkService: network).searchAssets(query: "lake")
+        for result in [metadata, smart] {
+            #expect(result.assets.map(\.id) == ["photo"])
+            #expect(result.nextCursor == "c+A/=")
+        }
+        let summary = try await service.fetchFavoritesSummary()
+        #expect(summary.thumbnailId == "photo")
+        #expect(summary.total == 412)
+        let album = AlbumAssetProvider(assetService: service, albumId: "album")
+        #expect(try await album.fetchAssets(cursor: nil, limit: 5).assets.map(\.id) == ["photo"])
+        #expect(try await album.fetchRandomAssets(limit: 5).assets.map(\.id) == ["photo"])
+    }
+
+    @Test("An invalid repeated trash-only cursor fails instead of looping")
+    func repeatedCursor() async throws {
+        let (_, network) = try makeAccount(host: "loop.test")
+        await #expect(throws: ImmichError.invalidResponse) {
+            try await AssetService(networkService: network).fetchAssets()
+        }
+    }
+
+    @Test("Album pages share a snapshot until refresh, including shuffle")
+    func albumRefresh() async throws {
+        let (_, network) = try makeAccount(host: "before.test")
+        let album = AlbumAssetProvider(assetService: AssetService(networkService: network), albumId: "album")
+        let first = try await album.fetchAssets(cursor: nil, limit: 1)
+        #expect(first.assets.map(\.id) == ["a"])
+        // Switch the stub response, not the provider, to simulate moving a photo to trash.
+        network.baseURL = "https://after.test"
+        let next = try await album.fetchAssets(cursor: first.nextCursor, limit: 1)
+        #expect(next.assets.map(\.id) == ["b"])
+        let refreshed = try await album.fetchAssets(cursor: nil, limit: 3)
+        #expect(refreshed.assets.map(\.id) == ["b", "c"])
+        #expect(refreshed.nextCursor == nil)
+        let shuffled = try await album.fetchRandomAssets(limit: 3)
+        #expect(shuffled.assets.map(\.id).sorted() == ["b", "c"])
+    }
+
+    @Test("A slideshow skips a trashed starting image and releases the queue on cleanup", .timeLimit(.minutes(1)))
+    func slideshowRefresh() async throws {
+        final class ImageService: AssetService {
+            override func loadFullImage(asset: ImmichAsset) async throws -> UIImage? { UIImage() }
+        }
+        let (_, network) = try makeAccount(host: "after.test")
+        let model = SlideshowViewModel(assetService: ImageService(networkService: network),
+                                       albumService: nil, startingAssetId: "a", isAllPhotos: true)
+        model.settings.enableShuffle = false
+        model.settings.slideInterval = 60
+        model.startSlideshow()
+        for await loading in model.$isLoading.values where !loading { break }
+        #expect(model.currentAsset?.id == "b")
+        #expect(model.queueSize == 1)
+        model.cleanup()
+        #expect(model.currentAsset == nil)
+        #expect(model.queueSize == 0)
+    }
+
+    @Test("A country grid skips stale marker pages")
+    func staleMarker() async throws {
+        let (_, network) = try makeAccount(host: "country.test")
+        let provider = OnDemandCountryAssetProvider(countryName: "France", exploreService: ExploreService(networkService: network))
+        let page = try await provider.fetchAssets(cursor: nil, limit: 1)
+        #expect(page.assets.map(\.id) == ["photo"])
+        #expect(page.nextCursor == nil)
     }
 
     @Test("Map fallback, region and location statistics only search the timeline")

@@ -71,6 +71,7 @@ class AssetService: ObservableObject {
     /// For RAW formats, uses server-converted preview instead of original (UIImage can't decode RAW)
     /// Automatically corrects image orientation based on EXIF metadata
     func loadFullImage(asset: ImmichAsset) async throws -> UIImage? {
+        guard !asset.isTrashed else { return nil }
         // Check if it's a RAW format - UIImage can't decode RAW files directly
         if let mimeType = asset.originalMimeType, isRawFormat(mimeType) {
             debugLog("AssetService: Detected RAW format (\(mimeType)), using server-converted version")
@@ -147,7 +148,7 @@ class AssetService: ObservableObject {
     /// Returns the playback URL for a video asset (transcoded version if available)
     /// The player supplies authentication separately via HTTP headers.
     func loadVideoURL(asset: ImmichAsset) async throws -> URL {
-        guard asset.type == .video else { throw ImmichError.clientError(400) }
+        guard asset.type == .video, !asset.isTrashed else { throw ImmichError.clientError(400) }
         let endpoint = "/api/assets/\(asset.id)/video/playback"
         guard let url = URL(string: "\(networkService.baseURL)\(endpoint)") else {
             throw ImmichError.invalidURL
@@ -158,7 +159,7 @@ class AssetService: ObservableObject {
     /// Returns the original video URL for a video asset (non-transcoded)
     /// Use this as a fallback if the playback endpoint fails
     func loadOriginalVideoURL(asset: ImmichAsset) async throws -> URL {
-        guard asset.type == .video else { throw ImmichError.clientError(400) }
+        guard asset.type == .video, !asset.isTrashed else { throw ImmichError.clientError(400) }
         let endpoint = "/api/assets/\(asset.id)/original"
         guard let url = URL(string: "\(networkService.baseURL)\(endpoint)") else {
             throw ImmichError.invalidURL
@@ -182,6 +183,6 @@ class AssetService: ObservableObject {
             responseType: [ImmichAsset].self
         )
         
-        return SearchResult(assets: assets, nextCursor: nil)
+        return SearchResult(assets: assets.filter(\.isOnTimeline), nextCursor: nil)
     }
 } 

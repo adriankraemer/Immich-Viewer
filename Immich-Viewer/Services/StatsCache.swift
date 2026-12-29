@@ -22,16 +22,18 @@ struct PeopleStatsData {
 }
 
 // MARK: - Stats Cache Service
+@MainActor
 class StatsCache: ObservableObject {
     static let shared = StatsCache()
+    private(set) var generation = UUID()
     
     private let cacheExpiryHours: Double = 24
     private var cachedData: StatsData?
     private let cacheURL: URL
     
-    private init() {
+    init(url: URL? = nil) {
         let documentsPath = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
-        cacheURL = documentsPath.appendingPathComponent("stats_cache.json")
+        cacheURL = url ?? documentsPath.appendingPathComponent("stats_cache.json")
     }
     
     func getCachedStats() -> StatsData? {
@@ -45,12 +47,14 @@ class StatsCache: ObservableObject {
         return loadFromDisk()
     }
     
-    func cacheStats(_ stats: StatsData) {
+    func cacheStats(_ stats: StatsData, for generation: UUID) {
+        guard generation == self.generation else { return }
         cachedData = stats
         saveToDisk(stats)
     }
     
     func clearCache() {
+        generation = UUID()
         cachedData = nil
         try? FileManager.default.removeItem(at: cacheURL)
     }
@@ -62,7 +66,8 @@ class StatsCache: ObservableObject {
     
     private func loadFromDisk() -> StatsData? {
         guard let data = try? Data(contentsOf: cacheURL),
-              let decoded = try? JSONDecoder().decode(CodableStatsData.self, from: data) else {
+              let decoded = try? JSONDecoder().decode(CodableStatsData.self, from: data),
+              decoded.excludesTrash else {
             return nil
         }
         
@@ -94,6 +99,7 @@ class StatsCache: ObservableObject {
     
     private func saveToDisk(_ stats: StatsData) {
         let codableData = CodableStatsData(
+            excludesTrash: true,
             exploreData: CodableExploreStatsData(
                 countries: Array(stats.exploreData.countries),
                 cities: Array(stats.exploreData.cities),
@@ -117,6 +123,8 @@ class StatsCache: ObservableObject {
 
 // MARK: - Codable Versions for Disk Storage
 private struct CodableStatsData: Codable {
+    // Reject persisted location counts generated before trash filtering.
+    let excludesTrash: Bool
     let exploreData: CodableExploreStatsData
     let peopleData: CodablePeopleStatsData
     let assetData: AssetStatistics

@@ -14,6 +14,7 @@ class ContentProvider: TVTopShelfContentProvider {
         debugLog("TopShelf: Top Shelf enabled in settings: \(isTopShelfEnabled)")
         
         if !isTopShelfEnabled {
+            removeStalePreviews(keeping: [])
             debugLog("TopShelf: Top Shelf is disabled, returning nil")
             return nil
         }
@@ -32,6 +33,8 @@ class ContentProvider: TVTopShelfContentProvider {
     
     private func createTopShelfContent() async throws -> TVTopShelfContent {
         let assets = try await fetchPhotos()
+        removeStalePreviews(keeping: assets)
+        guard !assets.isEmpty else { return createFallbackContent() }
         debugLog("TopShelf: Fetched \(assets.count) assets")
         
         // Check user preference for TopShelf style
@@ -234,13 +237,7 @@ class ContentProvider: TVTopShelfContentProvider {
             throw TopShelfError.invalidURL
         }
         
-        let searchRequest: [String: Any] = [
-            "size": TOTAL_ITEMS_COUNT,
-            "withPeople": false,
-            "orderBy": ["field": "fileCreatedAt", "direction": "desc"],
-            "filter": ["visibility": ["eq": "timeline"]],
-            "withExif": true,
-        ]
+        let searchRequest = TopShelfSearch.recent.body(size: TOTAL_ITEMS_COUNT)
         debugLog("TopShelf: Search request: \(searchRequest)")
         
         var request = URLRequest(url: url)
@@ -276,14 +273,7 @@ class ContentProvider: TVTopShelfContentProvider {
         }
         
         debugLog("TopShelf: Decoding response...")
-        let searchResponse = try JSONDecoder().decode(SimpleSearchResponse.self, from: data)
-        let allImageAssets = searchResponse.assets.items.filter(\.isTimelineImage)
-      
-        let landscapeAssets = allImageAssets.filter { $0.isLandscape }
-       
-        let finalAssets = Array(landscapeAssets.prefix(10))
-        
-        return finalAssets
+        return try TopShelfSearch.recent.photos(from: data)
     }
     
     private func fetchRandomPhotos(serverURL: String, accessToken: String, authType: SavedUser.AuthType) async throws -> [SimpleAsset] {
@@ -294,11 +284,7 @@ class ContentProvider: TVTopShelfContentProvider {
             throw TopShelfError.invalidURL
         }
         
-        let searchRequest: [String: Any] = [
-            "size": TOTAL_ITEMS_COUNT,
-            "filter": ["visibility": ["eq": "timeline"]],
-            "withExif": true,
-        ]
+        let searchRequest = TopShelfSearch.random.body(size: TOTAL_ITEMS_COUNT)
         
         var request = URLRequest(url: url)
         request.httpShouldHandleCookies = false
@@ -333,18 +319,23 @@ class ContentProvider: TVTopShelfContentProvider {
         }
         
         debugLog("TopShelf: Decoding random response...")
-        let randomAssets = try JSONDecoder().decode([SimpleAsset].self, from: data)
-        let allImageAssets = randomAssets.filter(\.isTimelineImage)
-        debugLog("TopShelf: Found \(allImageAssets.count) total random image assets")
-        
-        let landscapeAssets = allImageAssets.filter { $0.isLandscape }
-        debugLog("TopShelf: Found \(landscapeAssets.count) landscape image assets after filtering out portraits")
-        
-        let finalAssets = Array(landscapeAssets.prefix(10))
-        debugLog("TopShelf: Returning \(finalAssets.count) landscape image assets for Top Shelf")
-        return finalAssets
+        return try TopShelfSearch.random.photos(from: data)
     }
-    
+
+    private var previewDirectory: URL? {
+        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: AppConstants.appGroupIdentifier)?
+            .appendingPathComponent("Library/Caches/TopShelfTemp")
+    }
+
+    private func removeStalePreviews(keeping assets: [SimpleAsset]) {
+        guard let directory = previewDirectory,
+              let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        else { return }
+        let current = Set(assets.map { "\($0.id)_temp.webp" })
+        for file in files where file.lastPathComponent.hasSuffix("_temp.webp") && !current.contains(file.lastPathComponent) {
+            try? FileManager.default.removeItem(at: file)
+        }
+    }
 
     private func downloadImageWithoutCaching(for asset: SimpleAsset) async -> URL? {
         debugLog("TopShelf: Starting image download (no caching) for asset: \(asset.id)")
@@ -355,12 +346,10 @@ class ContentProvider: TVTopShelfContentProvider {
             return nil
         }
         
-        guard let appGroupContainer = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: AppConstants.appGroupIdentifier) else {
+        guard let tempDir = previewDirectory else {
             debugLog("TopShelf: Failed to get App Group container URL")
             return nil
         }
-        
-        let tempDir = appGroupContainer.appendingPathComponent("Library/Caches/TopShelfTemp")
         
         // Create temp directory if needed
         do {
@@ -491,39 +480,6 @@ class ContentProvider: TVTopShelfContentProvider {
         debugLog("TopShelf: Loaded current user credentials - \(user.email) on \(user.serverURL) with \(user.authType)")
         return (user.serverURL, token, user.authType)
     }
-}
-
-struct SimpleAsset: Codable, Identifiable {
-    let id: String
-    let type: String
-    let visibility: String
-    let originalFileName: String
-    let exifInfo: SimpleExifInfo?
-
-    // Only timeline images may be displayed outside the app, even in a mixed response.
-    var isTimelineImage: Bool { type == "IMAGE" && visibility == "timeline" }
-    
-    var isLandscape: Bool {
-        guard let exif = exifInfo,
-              let width = exif.exifImageWidth,
-              let height = exif.exifImageHeight else {
-            return true
-        }
-        return width >= height
-    }
-}
-
-struct SimpleExifInfo: Codable {
-    let exifImageWidth: Int?
-    let exifImageHeight: Int?
-}
-
-struct SimpleSearchResponse: Codable {
-    let assets: SimpleAssetSection
-}
-
-struct SimpleAssetSection: Codable {
-    let items: [SimpleAsset]
 }
 
 enum TopShelfError: Error {

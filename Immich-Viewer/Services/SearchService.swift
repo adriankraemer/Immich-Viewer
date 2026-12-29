@@ -9,46 +9,34 @@ class SearchService: ObservableObject {
     }
 
     func searchAssets(query: String, cursor: String? = nil) async throws -> SearchResult {
-        var searchRequest: [String: Any] = [
+        let searchRequest: [String: Any] = [
             "withExif": true,
             "language": "en-CA",
             "query": query,
             "filter": AssetFilter.timeline(),
         ]
-        searchRequest["cursor"] = cursor
-        
-        let result: SearchResponse = try await networkService.makeRequest(
-            endpoint: "/api/search/smart",
-            method: .POST,
-            body: searchRequest,
-            responseType: SearchResponse.self
+        return try await networkService.searchPage(
+            endpoint: "/api/search/smart", body: searchRequest, cursor: cursor
         )
-        
-        return result.assets
     }
 }
 
-enum AssetFilter {
-    static func timeline(albumId: String? = nil, personId: String? = nil, tagId: String? = nil,
-                         city: String? = nil, isFavorite: Bool = false, folderPath: String? = nil) -> [String: Any] {
-        var filter: [String: Any] = ["visibility": ["eq": "timeline"]]
-        if let albumId { filter["albumIds"] = ["any": [albumId]] }
-        if let personId { filter["personIds"] = ["any": [personId]] }
-        if let tagId { filter["tagIds"] = ["any": [tagId]] }
-        if let city { filter["city"] = ["eq": city] }
-        if isFavorite { filter["isFavorite"] = ["eq": true] }
-        if let folderPath, !folderPath.isEmpty {
-            let prefix = folderPath.hasSuffix("/") ? folderPath : folderPath + "/"
-            filter["originalPath"] = ["startsWith": prefix]
+extension SearchResult {
+    /// A page can become empty after filtering or resolving stale marker IDs.
+    /// Advance to the next usable page so grids and single-item covers don't stop early.
+    static func visiblePage(cursor: String?, fetch: (String?) async throws -> SearchResult) async throws -> SearchResult {
+        var cursor = cursor
+        var seen = Set<String>()
+        while true {
+            try Task.checkCancellation()
+            if let cursor, !seen.insert(cursor).inserted { throw ImmichError.invalidResponse }
+            let page = try await fetch(cursor)
+            let visible = page.assets.filter(\.isOnTimeline)
+            if !visible.isEmpty || page.nextCursor == nil {
+                return SearchResult(assets: visible, nextCursor: page.nextCursor)
+            }
+            cursor = page.nextCursor
         }
-        return filter
-    }
-
-    static func matchingIds(_ ids: [String]) -> [String: Any] {
-        // A marker may have been archived since the map was cached.
-        var filter = timeline()
-        filter["or"] = ids.map { ["id": ["eq": $0]] }
-        return filter
     }
 }
 
@@ -77,11 +65,18 @@ extension NetworkService {
             "withExif": true,
             "withPeople": withPeople
         ]
-        body["cursor"] = cursor
         body["size"] = limit
-        let result = try await makeRequest(
-            endpoint: "/api/search/metadata", method: .POST, body: body, responseType: SearchResponse.self
-        )
-        return result.assets
+        return try await searchPage(endpoint: "/api/search/metadata", body: body, cursor: cursor)
+    }
+
+    fileprivate func searchPage(endpoint: String, body: [String: Any], cursor: String?) async throws -> SearchResult {
+        try await SearchResult.visiblePage(cursor: cursor) { token in
+            var request = body
+            request["cursor"] = token
+            let result = try await makeRequest(
+                endpoint: endpoint, method: .POST, body: request, responseType: SearchResponse.self
+            )
+            return result.assets
+        }
     }
 }
